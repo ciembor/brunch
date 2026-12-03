@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 - 2026-12-03
 
 - Preserve managed files and state when a manager cannot stop or remove an
   environment. Keep successfully removed environments removed when a later
