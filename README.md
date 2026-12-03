@@ -459,6 +459,14 @@ Brunch will not reinterpret an existing non-empty branch-only state as worktree 
 
 ## Development
 
+`CLI` handles command dispatch and output. `Configuration`, `GitRepository`,
+`StateRepository`, and `PortAllocator` are injected through its constructor;
+`EnvironmentLifecycle` and `BranchReconciler` contain the worktree operations.
+`Managers.build` remains the manager factory because each manager already has
+the same construction contract. Operations acquire locks in this order:
+branch, worktree, then state. Never acquire an earlier lock while holding a
+later one.
+
 ```bash
 bundle install
 bin/install-pre-commit

@@ -1,9 +1,16 @@
 # frozen_string_literal: true
 
 require_relative "brunch/version"
+require_relative "brunch/errors"
+require_relative "brunch/configuration"
+require_relative "brunch/state_repository"
+require_relative "brunch/git_repository"
+require_relative "brunch/port_allocator"
 require_relative "brunch/managers"
 require_relative "brunch/compose_ports"
 require_relative "brunch/branch_settlement"
+require_relative "brunch/environment_lifecycle"
+require_relative "brunch/branch_reconciler"
 require_relative "brunch/worktree_mode"
 require_relative "brunch/cli"
 require_relative "brunch/hooks"

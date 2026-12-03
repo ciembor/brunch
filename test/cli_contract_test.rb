@@ -77,6 +77,26 @@ class CliContractTest < Minitest::Test
     end
   end
 
+  def test_components_can_be_injected_into_cli
+    configuration = Object.new
+    configuration.define_singleton_method(:load) { |_root| { "preferred_port" => 4000 } }
+    git_repository = Object.new
+    git_repository.define_singleton_method(:root) { "/injected/repo" }
+    state_repository = Object.new
+    state_repository.define_singleton_method(:read) { { "worktrees" => { "injected" => {} } } }
+    port_allocator = Object.new
+    port_allocator.define_singleton_method(:worktree_port_for) do |_id, _data, _manager, **options|
+      options.fetch(:base) + 1
+    end
+
+    cli = Brunch::CLI.new(configuration: configuration, git_repository: git_repository,
+                          state_repository: state_repository, port_allocator: port_allocator)
+    assert_equal "/injected/repo", cli.send(:repo_root)
+    assert_equal({ "worktrees" => { "injected" => {} } }, cli.send(:state))
+    assert_equal 4000, cli.send(:preferred_port)
+    assert_equal 4001, cli.send(:worktree_port_for, "injected", {}, Object.new)
+  end
+
   def test_configuration_defaults_and_validates_supported_keys
     with_cli do |cli, root|
       default = cli.send(:configuration)

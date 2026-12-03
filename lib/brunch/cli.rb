@@ -1,20 +1,22 @@
 # frozen_string_literal: true
 
-require "fileutils"
-require "json"
-require "open3"
-require "yaml"
-
 module Brunch
   class CLI
     include WorktreeMode
 
-    PORT_RANGE = (1024..49_151)
-    CONFIGURATION_KEYS = %w[manager compose_file command commands preferred_port ports].freeze
-    COMMAND_KEYS = %w[create start stop remove status health logs].freeze
+    PORT_RANGE = Configuration::PORT_RANGE
+    CONFIGURATION_KEYS = Configuration::CONFIGURATION_KEYS
+    COMMAND_KEYS = Configuration::COMMAND_KEYS
 
-    class ConfigurationError < StandardError; end
-    class OperationError < StandardError; end
+    ConfigurationError = Errors::ConfigurationError
+    OperationError = Errors::OperationError
+
+    def initialize(configuration: Configuration.new, state_repository: nil, git_repository: nil, port_allocator: PortAllocator.new)
+      @configuration_service = configuration
+      @state_repository = state_repository
+      @git_repository = git_repository
+      @port_allocator = port_allocator
+    end
 
     def self.start(arguments) = new.start(arguments)
 
@@ -41,111 +43,31 @@ module Brunch
 
     private
 
-    def git_output(*arguments)
-      output, status = Open3.capture2("git", *arguments)
-      abort "Git command failed: git #{arguments.join(' ')}" unless status.success?
+    def git_repository = @git_repository ||= GitRepository.new
 
-      output.strip
-    end
+    def git_output(*arguments) = git_repository.git_output(*arguments)
 
-    def repo_root
-      @repo_root ||= git_output("rev-parse", "--show-toplevel")
-    end
+    def repo_root = @repo_root ||= git_repository.root
 
-    def state_root
-      common_dir = git_output("rev-parse", "--git-common-dir")
-      @state_root ||= File.join(File.expand_path(common_dir, repo_root), "brunch")
-    end
+    def state_root = @state_root ||= git_repository.state_root(repo_root)
 
-    def state_path = File.join(state_root, "state.json")
+    attr_reader :port_allocator
 
-    def state
-      return { "worktrees" => {} } unless File.file?(state_path)
+    def state_repository = @state_repository ||= StateRepository.new(state_root)
 
-      data = JSON.parse(File.read(state_path))
-      raise ConfigurationError, "Invalid Brunch state: expected a JSON object." unless data.is_a?(Hash)
-      if data.fetch("environments", {}).any? || data.key?("active_ref")
-        raise ConfigurationError, "Legacy branch state found in .git/brunch/state.json; stop old environments before upgrading."
-      end
+    def state_path = state_repository.path
 
-      data
-    rescue JSON::ParserError => e
-      raise ConfigurationError, "Invalid Brunch state: #{e.message}"
-    end
+    def state = state_repository.read
 
-    def save_state(value)
-      FileUtils.mkdir_p(state_root)
-      temporary_path = "#{state_path}.#{Process.pid}.tmp"
-      File.open(temporary_path, "w", 0o600) do |file|
-        file.write(JSON.pretty_generate(value))
-        file.flush
-        file.fsync
-      end
-      File.rename(temporary_path, state_path)
-    ensure
-      FileUtils.rm_f(temporary_path) if temporary_path
-    end
+    def save_state(value) = state_repository.write(value)
 
-    def configuration(root: repo_root)
-      path = File.join(root, "brunch.yml")
-      configured = File.file?(path) ? YAML.safe_load_file(path, permitted_classes: [], aliases: false) || {} : {}
-      validate_configuration!(configured)
-      { "manager" => "docker_compose", "compose_file" => "compose.yaml", "preferred_port" => 3000,
-        "ports" => "manual" }.merge(configured)
-    rescue Psych::Exception => e
-      raise ConfigurationError, "Invalid brunch.yml: #{e.message}"
-    end
+    def configuration(root: repo_root) = @configuration_service.load(root)
 
-    def validate_configuration!(configured)
-      raise ConfigurationError, "brunch.yml must contain a mapping." unless configured.is_a?(Hash)
-
-      unknown = configured.keys - CONFIGURATION_KEYS
-      raise ConfigurationError, "Unknown brunch.yml key(s): #{unknown.join(', ')}." unless unknown.empty?
-
-      value = { "manager" => "docker_compose", "compose_file" => "compose.yaml", "preferred_port" => 3000,
-                "ports" => "manual" }.merge(configured)
-      unless %w[docker_compose podman_compose local_process command].include?(value["manager"])
-        raise ConfigurationError, "Unknown Brunch manager: #{value['manager']}."
-      end
-      unless value["preferred_port"].is_a?(Integer) && PORT_RANGE.cover?(value["preferred_port"])
-        raise ConfigurationError, "preferred_port must be a number from #{PORT_RANGE.begin} to #{PORT_RANGE.end}."
-      end
-      if %w[docker_compose podman_compose].include?(value["manager"]) && (!value["compose_file"].is_a?(String) || value["compose_file"].empty?)
-        raise ConfigurationError, "compose_file must be a non-empty string."
-      end
-      raise ConfigurationError, "ports must be manual or auto." unless %w[manual auto].include?(value["ports"])
-      if value["ports"] == "auto" && !%w[docker_compose podman_compose].include?(value["manager"])
-        raise ConfigurationError, "ports: auto requires a Docker Compose or Podman Compose manager."
-      end
-      if value["manager"] == "local_process" && (!value["command"].is_a?(String) || value["command"].empty?)
-        raise ConfigurationError, "local_process manager requires a non-empty command."
-      end
-      return unless value["manager"] == "command"
-
-      commands = value["commands"]
-      raise ConfigurationError, "command manager requires a commands mapping." unless commands.is_a?(Hash)
-
-      unknown = commands.keys - COMMAND_KEYS
-      raise ConfigurationError, "Unknown commands key(s): #{unknown.join(', ')}." unless unknown.empty?
-
-      %w[start stop remove].each do |action|
-        raise ConfigurationError, "command manager requires commands.#{action}." unless commands[action].is_a?(String) && !commands[action].empty?
-      end
-      %w[create status health logs].each do |action|
-        raise ConfigurationError, "commands.#{action} must be a string." if commands.key?(action) && !commands[action].is_a?(String)
-      end
-    end
+    def validate_configuration!(configured) = @configuration_service.validate_configuration!(configured)
 
     def preferred_port = configuration.fetch("preferred_port")
 
-    def archive_ref(ref, destination)
-      FileUtils.rm_rf(destination)
-      FileUtils.mkdir_p(destination)
-      environment = { "LC_ALL" => "C", "LANG" => "C" }
-      statuses = Open3.pipeline([environment, "git", "archive", "--format=tar", ref],
-                                [environment, "tar", "-x", "-C", destination])
-      abort "Could not create a control copy for #{ref}." unless statuses.all?(&:success?)
-    end
+    def archive_ref(ref, destination) = git_repository.archive_ref(ref, destination)
 
     def color(text, code)
       return text unless $stdout.tty?

@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "errors"
+
 module Brunch
   # Reads the resolved Compose model produced by `compose config` and changes
   # only published host ports. Keeping this separate from the source YAML lets
@@ -11,7 +13,7 @@ module Brunch
 
     def extract(document)
       services = document.fetch("services", {})
-      raise CLI::ConfigurationError, "Compose config must contain a services mapping." unless services.is_a?(Hash)
+      raise Errors::ConfigurationError, "Compose config must contain a services mapping." unless services.is_a?(Hash)
 
       services.flat_map do |service, definition|
         next [] unless definition.is_a?(Hash)
@@ -45,13 +47,13 @@ module Brunch
     def published_mapping(service, port)
       return short_mapping(service, port) if port.is_a?(String)
 
-      raise CLI::ConfigurationError, "Unsupported Compose port for #{service}." unless port.is_a?(Hash)
+      raise Errors::ConfigurationError, "Unsupported Compose port for #{service}." unless port.is_a?(Hash)
       return unless port.key?("published") && !port["published"].to_s.empty?
 
       published = integer(port["published"], "published host port for #{service}")
       target = integer(port["target"], "container port for #{service}")
       protocol = port.fetch("protocol", "tcp")
-      raise CLI::ConfigurationError, "Unsupported protocol #{protocol.inspect} for #{service}." unless %w[tcp udp].include?(protocol)
+      raise Errors::ConfigurationError, "Unsupported protocol #{protocol.inspect} for #{service}." unless %w[tcp udp].include?(protocol)
 
       { "service" => service.to_s, "target" => target, "protocol" => protocol,
         "host_ip" => port.fetch("host_ip", "").to_s, "published" => published }
@@ -69,13 +71,13 @@ module Brunch
     def short_mapping(service, port)
       value, protocol = port.split("/", 2)
       parts = value.split(":")
-      raise CLI::ConfigurationError, "Unsupported Compose port for #{service}: #{port.inspect}." unless (2..3).cover?(parts.length)
+      raise Errors::ConfigurationError, "Unsupported Compose port for #{service}: #{port.inspect}." unless (2..3).cover?(parts.length)
 
       target = integer(parts.pop, "container port for #{service}")
       published = integer(parts.pop, "published host port for #{service}")
       host_ip = parts.pop.to_s
       normalized_protocol = protocol || "tcp"
-      raise CLI::ConfigurationError, "Unsupported protocol #{normalized_protocol.inspect} for #{service}." unless %w[tcp udp].include?(normalized_protocol)
+      raise Errors::ConfigurationError, "Unsupported protocol #{normalized_protocol.inspect} for #{service}." unless %w[tcp udp].include?(normalized_protocol)
 
       { "service" => service.to_s, "target" => target, "protocol" => normalized_protocol,
         "host_ip" => host_ip, "published" => published }
@@ -84,10 +86,10 @@ module Brunch
 
     def integer(value, description)
       Integer(value).tap do |port|
-        raise CLI::ConfigurationError, "Invalid #{description}: #{value.inspect}." unless PORT_RANGE.cover?(port)
+        raise Errors::ConfigurationError, "Invalid #{description}: #{value.inspect}." unless PORT_RANGE.cover?(port)
       end
     rescue ArgumentError, TypeError
-      raise CLI::ConfigurationError, "Invalid #{description}: #{value.inspect}."
+      raise Errors::ConfigurationError, "Invalid #{description}: #{value.inspect}."
     end
     private_class_method :integer
   end
