@@ -199,7 +199,7 @@ module Brunch
         end
         if existing && !force && existing["snapshot"] == path && existing["status"] != "starting"
           with_state_lock { |data| data.fetch("worktrees").fetch(id)["current"] = ref }
-          if worktree_manager(existing).resume(existing)
+          if worktree_manager(existing).resume(existing) { |started| checkpoint_worktree_process(id, ref, started) }
             with_state_lock do |data|
               data.fetch("worktrees").fetch(id).fetch("environments")[ref] = existing.merge("status" => "running")
             end
@@ -235,11 +235,17 @@ module Brunch
           record["current"] = ref
         end
         abort "Could not create environment for #{path}." unless manager.create(entry)
-        abort "Could not start environment for #{path}." unless manager.start(entry)
+        abort "Could not start environment for #{path}." unless manager.start(entry) { |started| checkpoint_worktree_process(id, ref, started) }
         with_state_lock do |data|
           data.fetch("worktrees").fetch(id).fetch("environments")[ref] = entry.merge("status" => "running")
         end
         puts "Started #{ref} in #{path} at http://127.0.0.1:#{entry.fetch('port')}"
+      end
+    end
+
+    def checkpoint_worktree_process(id, ref, entry)
+      with_state_lock do |data|
+        data.fetch("worktrees").fetch(id).fetch("environments")[ref] = entry
       end
     end
 
@@ -264,9 +270,15 @@ module Brunch
       return unless id
 
       with_worktree_lock(id) do
-        record = state.fetch("worktrees").fetch(id)
+        record = state.fetch("worktrees", {})[id]
+        return unless record
+
         record.fetch("environments").each do |ref, entry|
           abort "Could not remove environment #{ref}." unless worktree_manager(entry).remove(entry)
+
+          with_state_lock do |locked|
+            locked.fetch("worktrees").fetch(id).fetch("environments").delete(ref)
+          end
         end
         with_state_lock { |locked| locked.fetch("worktrees").delete(id) }
         puts "Removed Brunch environments for #{path}."

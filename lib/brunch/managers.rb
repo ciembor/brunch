@@ -15,7 +15,7 @@ module Brunch
 
       def create(_entry) = true
 
-      def resume(entry) = start(entry)
+      def resume(entry, &) = start(entry, &)
 
       def environment(entry)
         {
@@ -229,6 +229,7 @@ module Brunch
         valid_process = process && process.fetch(:group) == entry.fetch("pid") && !process.fetch(:state).start_with?("Z")
         entry["process_started"] = process.fetch(:started) if valid_process
         Process.detach(entry.fetch("pid"))
+        yield entry if block_given?
         true
       end
 

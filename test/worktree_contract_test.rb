@@ -475,6 +475,20 @@ class WorktreeContractTest < Minitest::Test
     end
   end
 
+  def test_remove_tolerates_record_disappearing_before_worktree_lock
+    with_repo do |cli, root|
+      cli.send(:worktree_activate, root)
+      original_lock = cli.method(:with_worktree_lock)
+      cli.define_singleton_method(:with_worktree_lock) do |id, &block|
+        with_state_lock { |data| data.fetch("worktrees").delete(id) }
+        original_lock.call(id, &block)
+      end
+
+      cli.send(:worktree_remove, root)
+      assert_empty cli.send(:state).fetch("worktrees")
+    end
+  end
+
   def test_switch_back_resumes_existing_environment_without_reset
     with_repo do |cli, root|
       manager = ManagerDouble.new
