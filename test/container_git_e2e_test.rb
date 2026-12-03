@@ -182,7 +182,7 @@ class ContainerGitE2ETest < Minitest::Test
       assert_equal 2, mappings.length
       assert_equal([first_port, second_port], mappings.map { |mapping| mapping.fetch("host") })
       rendered = YAML.safe_load_file(entry.fetch("rendered_compose"))
-      assert_equal([first_port, second_port], rendered.fetch("services").fetch("web").fetch("ports").map { |port| port.fetch("published") })
+      assert_equal([first_port, second_port], Brunch::ComposePorts.extract(rendered).map { |port| port.fetch("published") })
       assert_http(first_port, "main\n")
       assert_http(second_port, "main\n")
     end
