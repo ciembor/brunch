@@ -329,7 +329,7 @@ BRUNCH_SNAPSHOT
 
 `stop` is called when switching away from the active branch.
 
-`remove` is called when the corresponding worktree environment is deleted and should remove manager-owned persistent resources.
+When a worktree environment is deleted, Brunch runs `stop` first, then `remove` to clean up manager-owned persistent resources. If either command fails, Brunch keeps its managed files and state so the operation can be retried.
 
 Optional commands:
 

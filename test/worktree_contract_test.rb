@@ -784,6 +784,24 @@ class WorktreeContractTest < Minitest::Test
     end
   end
 
+  def test_failed_real_command_stop_preserves_environment_for_retry
+    with_repo do |cli, root|
+      configuration = File.join(root, "brunch.yml")
+      File.write(configuration, File.read(configuration).sub('stop: "true"', 'stop: "false"'))
+      cli.send(:worktree_activate, root)
+      before = cli.send(:current_worktree_entry, cli.send(:state)).last
+      control = before.fetch("control")
+
+      assert_raises(SystemExit) { cli.send(:worktree_activate, root, force: true) }
+      assert_path_exists control
+      assert_equal before, cli.send(:current_worktree_entry, cli.send(:state)).last
+
+      assert_raises(SystemExit) { cli.send(:worktree_remove, root) }
+      assert_path_exists control
+      assert_equal before, cli.send(:current_worktree_entry, cli.send(:state)).last
+    end
+  end
+
   def test_worktree_list_failure_and_missing_stale_path
     with_repo do |cli, root|
       failure = Struct.new(:success?).new(false)

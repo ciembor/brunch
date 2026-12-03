@@ -34,7 +34,7 @@ module Brunch
         true
       end
 
-      def stop(_entry); end
+      def stop(_entry) = true
 
       def status(_entry) = "unknown"
 
@@ -46,12 +46,15 @@ module Brunch
       end
 
       def reset(entry)
-        stop(entry)
+        return false unless stop(entry)
+
         remove_managed_files(entry)
+        true
       end
 
       def remove(entry)
-        stop(entry)
+        return false unless stop(entry)
+
         remove_managed_files(entry)
         true
       end
@@ -113,12 +116,14 @@ module Brunch
       end
 
       def stop(entry)
-        compose(entry, "stop") if available?
+        available? && compose(entry, "stop")
       end
 
       def reset(entry)
-        compose(entry, "down", "--remove-orphans") if available?
+        return false unless available? && compose(entry, "down", "--remove-orphans")
+
         remove_managed_files(entry)
+        true
       end
 
       def remove(entry)
@@ -247,7 +252,10 @@ module Brunch
       def stop(entry) = run("stop", entry)
 
       def remove(entry)
-        run("remove", entry) && super
+        return false unless stop(entry) && run("remove", entry)
+
+        remove_managed_files(entry)
+        true
       end
 
       def status(entry)

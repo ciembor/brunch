@@ -39,7 +39,7 @@ class ManagersContractTest < Minitest::Test
       assert manager.remove(entry.merge("source_type" => "worktree"))
       refute_path_exists entry.fetch("control")
       assert_path_exists entry.fetch("snapshot")
-      manager.reset(entry)
+      assert manager.reset(entry)
       refute_path_exists entry.fetch("snapshot")
     ensure
       server&.close unless server&.closed?
@@ -179,7 +179,7 @@ class ManagersContractTest < Minitest::Test
         calls << arguments
         true
       end
-      manager.reset(entry)
+      assert manager.reset(entry)
       assert_equal [entry, "down", "--remove-orphans"], calls.last
       refute_path_exists entry.fetch("snapshot")
     end
@@ -193,10 +193,114 @@ class ManagersContractTest < Minitest::Test
 
       docker = Brunch::Managers::DockerCompose.new({})
       docker.define_singleton_method(:available?) { false }
-      assert_nil docker.stop(entry)
-      docker.reset(entry)
-      refute_path_exists entry.fetch("snapshot")
+      refute docker.stop(entry)
+      refute docker.reset(entry)
+      assert_path_exists entry.fetch("snapshot")
       assert_equal entry.fetch("control"), docker.send(:compose_directory, entry)
+      [Brunch::Managers::DockerCompose, Brunch::Managers::PodmanCompose].each do |klass|
+        manager = klass.new({})
+        manager.define_singleton_method(:available?) { false }
+        worktree_entry = entry.merge("source_type" => "worktree")
+        refute manager.stop(worktree_entry)
+        refute manager.reset(worktree_entry)
+        refute manager.remove(worktree_entry)
+        assert_path_exists entry.fetch("control")
+      end
+    end
+  end
+
+  def test_base_cleanup_requires_successful_stop
+    with_entry do |entry|
+      manager = Brunch::Managers::Base.new({})
+      calls = []
+      stop_succeeds = false
+      manager.define_singleton_method(:stop) do |_current|
+        calls << :stop
+        stop_succeeds
+      end
+      manager.define_singleton_method(:remove_managed_files) do |_current|
+        calls << :files
+      end
+
+      refute manager.reset(entry)
+      refute manager.remove(entry)
+      assert_equal %i[stop stop], calls
+      assert_path_exists entry.fetch("snapshot")
+
+      stop_succeeds = true
+      assert manager.reset(entry)
+      assert manager.remove(entry)
+      assert_equal %i[stop stop stop files stop files], calls
+    end
+  end
+
+  def test_compose_failed_down_preserves_files_and_success_uses_expected_volume_flags
+    with_entry do |entry|
+      [Brunch::Managers::DockerCompose, Brunch::Managers::PodmanCompose].each do |klass|
+        manager = klass.new({})
+        calls = []
+        compose_succeeds = false
+        manager.define_singleton_method(:available?) { true }
+        manager.define_singleton_method(:compose) do |_current, *arguments|
+          calls << arguments
+          compose_succeeds
+        end
+        refute manager.reset(entry)
+        refute manager.remove(entry)
+        assert_equal [["down", "--remove-orphans"], ["down", "--volumes", "--remove-orphans"]], calls
+        assert_path_exists entry.fetch("snapshot")
+
+        compose_succeeds = true
+        assert manager.reset(entry)
+        refute_path_exists entry.fetch("snapshot")
+        assert_equal ["down", "--remove-orphans"], calls.last
+        FileUtils.mkdir_p(entry.fetch("snapshot"))
+        assert manager.remove(entry)
+        refute_path_exists entry.fetch("snapshot")
+        assert_equal ["down", "--volumes", "--remove-orphans"], calls.last
+        FileUtils.mkdir_p(entry.fetch("snapshot"))
+      end
+    end
+  end
+
+  def test_cleanup_propagates_stop_and_down_errors_without_removing_files
+    with_entry do |entry|
+      base = Brunch::Managers::Base.new({})
+      base.define_singleton_method(:stop) { |_current| raise IOError, "stop failed" }
+      assert_raises(IOError) { base.reset(entry) }
+      assert_raises(IOError) { base.remove(entry) }
+      assert_path_exists entry.fetch("snapshot")
+
+      [Brunch::Managers::DockerCompose, Brunch::Managers::PodmanCompose].each do |klass|
+        manager = klass.new({})
+        manager.define_singleton_method(:available?) { true }
+        manager.define_singleton_method(:compose) { |*_arguments| raise IOError, "down failed" }
+        assert_raises(IOError) { manager.reset(entry) }
+        assert_raises(IOError) { manager.remove(entry) }
+        assert_path_exists entry.fetch("snapshot")
+      end
+    end
+  end
+
+  def test_command_remove_stops_before_removing_and_preserves_files_on_failure
+    with_entry do |entry|
+      events = File.join(entry.fetch("snapshot"), "events")
+      commands = { "stop" => "printf 'stop\\n' >> events; false", "remove" => "printf 'remove\\n' >> events" }
+      manager = Brunch::Managers::Command.new("commands" => commands)
+      refute manager.remove(entry)
+      assert_equal "stop\n", File.read(events)
+      assert_path_exists entry.fetch("snapshot")
+
+      commands = { "stop" => "printf 'stop\\n' >> events", "remove" => "printf 'remove\\n' >> events; false" }
+      manager = Brunch::Managers::Command.new("commands" => commands)
+      refute manager.remove(entry)
+      assert_equal "stop\nstop\nremove\n", File.read(events)
+      assert_path_exists entry.fetch("snapshot")
+
+      commands = { "stop" => "printf 'stop\\n' >> events", "remove" => "printf 'remove\\n' >> events" }
+      manager = Brunch::Managers::Command.new("commands" => commands)
+      assert manager.remove(entry)
+      refute_path_exists entry.fetch("snapshot")
     end
   end
 
