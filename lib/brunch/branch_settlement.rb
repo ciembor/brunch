@@ -53,13 +53,13 @@ module Brunch
     end
 
     def process_info(pid)
-      output, status = Open3.capture2("ps", "-p", pid.to_s, "-o", "ppid=,lstart=,stat=,comm=", err: File::NULL)
+      output, status = Open3.capture2("ps", "-p", pid.to_s, "-o", "ppid=,pgid=,lstart=,stat=,comm=", err: File::NULL)
       return unless status.success?
 
-      fields = output.strip.split(/\s+/, 8)
-      return unless fields.length == 8 && fields[0].match?(/\A\d+\z/)
+      fields = output.strip.split(/\s+/, 9)
+      return unless fields.length == 9 && fields[0].match?(/\A\d+\z/) && fields[1].match?(/\A\d+\z/)
 
-      { parent: fields[0].to_i, started: fields[1, 5].join(" "), state: fields[6], command: fields[7] }
+      { parent: fields[0].to_i, group: fields[1].to_i, started: fields[2, 5].join(" "), state: fields[7], command: fields[8] }
     rescue Errno::ENOENT
       nil
     end

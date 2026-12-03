@@ -349,6 +349,132 @@ class ManagersContractTest < Minitest::Test
     end
   end
 
+  def test_local_process_does_not_signal_reused_pid_or_unverified_legacy_process
+    with_entry do |entry|
+      manager = Brunch::Managers::LocalProcess.new("command" => "true")
+      tracked = entry.merge("pid" => 123, "process_started" => "original")
+      process = { started: "replacement", group: 123, state: "S" }
+      signals = []
+      Process.stub(:kill, lambda { |signal, pid|
+        signals << [signal, pid]
+        1
+      }) do
+        Brunch::BranchSettlement.stub(:process_info, ->(_pid) { process }) do
+          refute manager.stop(tracked)
+          refute manager.healthy?(tracked)
+          assert_equal [[0, -123]], signals
+
+          signals.clear
+          process[:started] = "original"
+          process[:group] = 456
+          refute manager.stop(tracked)
+          refute manager.healthy?(tracked)
+          assert_equal [[0, -123]], signals
+
+          signals.clear
+          process[:group] = 123
+          refute manager.stop(entry.merge("pid" => 123))
+          refute manager.healthy?(entry.merge("pid" => 123))
+          assert_equal "unknown", manager.status(entry.merge("pid" => 123))
+          process[:started] = "replacement"
+          assert_equal "stopped", manager.status(tracked)
+          assert_equal [[0, 123]], signals
+        end
+      end
+    end
+  end
+
+  def test_local_process_does_not_record_an_unverified_process_identity
+    with_entry do |entry|
+      manager = Brunch::Managers::LocalProcess.new("command" => "true")
+      process = nil
+      entry["process_started"] = "old"
+      Process.stub(:spawn, ->(*_arguments, **_options) { 123 }) do
+        Process.stub(:detach, proc {}) do
+          Brunch::BranchSettlement.stub(:process_info, ->(_pid) { process }) do
+            assert manager.start(entry)
+            refute entry.key?("process_started")
+            process = { started: "now", group: 456, state: "S" }
+            assert manager.start(entry)
+            refute entry.key?("process_started")
+            process[:group] = 123
+            process[:state] = "Z"
+            assert manager.start(entry)
+            refute entry.key?("process_started")
+          end
+        end
+      end
+    end
+  end
+
+  def test_local_process_treats_absent_process_as_stopped_and_preserves_unverified_live_pid
+    with_entry do |entry|
+      manager = Brunch::Managers::LocalProcess.new("command" => "true")
+      tracked = entry.merge("pid" => 123, "process_started" => "original")
+      assert manager.stop(entry)
+      refute manager.healthy?(entry)
+      assert_equal "stopped", manager.status(entry)
+
+      Brunch::BranchSettlement.stub(:process_info, nil) do
+        Process.stub(:kill, ->(_signal, _pid) { raise Errno::ESRCH }) do
+          assert manager.stop(tracked)
+          assert_equal "stopped", manager.status(entry.merge("pid" => 123))
+        end
+        Process.stub(:kill, ->(_signal, _pid) { raise Errno::EPERM }) do
+          refute manager.stop(tracked)
+        end
+        Process.stub(:kill, ->(_signal, _pid) { 1 }) do
+          refute manager.stop(tracked)
+        end
+        refute manager.healthy?(tracked)
+      end
+
+      process = { started: "replacement", group: 123, state: "S" }
+      Brunch::BranchSettlement.stub(:process_info, ->(_pid) { process }) do
+        Process.stub(:kill, ->(_signal, _pid) { raise Errno::ESRCH }) do
+          assert manager.stop(tracked)
+        end
+        process[:state] = "Z"
+        assert manager.stop(tracked)
+        refute manager.healthy?(tracked)
+      end
+    end
+  end
+
+  def test_local_process_stop_waits_for_group_and_reports_failed_termination
+    with_entry do |entry|
+      manager = Brunch::Managers::LocalProcess.new("command" => "true")
+      tracked = entry.merge("pid" => 123, "process_started" => "original")
+      process = { started: "original", group: 123, state: "S" }
+      signals = []
+      checks = 0
+      manager.define_singleton_method(:sleep) { |_seconds| nil }
+      Brunch::BranchSettlement.stub(:process_info, ->(_pid) { process }) do
+        Process.stub(:kill, lambda { |signal, pid|
+          signals << [signal, pid]
+          checks += 1 if signal.eql?(0)
+          raise Errno::ESRCH if checks == 3
+
+          1
+        }) do
+          assert manager.stop(tracked)
+        end
+        assert_equal [["TERM", -123], [0, -123], [0, -123], [0, -123]], signals
+
+        Process.stub(:kill, ->(_signal, _pid) { 1 }) do
+          refute manager.stop(tracked)
+        end
+        Process.stub(:kill, ->(_signal, _pid) { raise Errno::EPERM }) do
+          refute manager.stop(tracked)
+          assert manager.send(:group_running?, 123)
+        end
+        Process.stub(:kill, ->(_signal, _pid) { raise Errno::ESRCH }) do
+          assert manager.stop(tracked)
+        end
+      end
+    end
+  end
+
   def test_command_manager_status_health_logs_and_missing_command
     with_entry do |entry|
       manager = Brunch::Managers::Command.new("commands" => {

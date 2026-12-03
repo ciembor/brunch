@@ -802,6 +802,51 @@ class WorktreeContractTest < Minitest::Test
     end
   end
 
+  def test_local_process_resume_persists_new_pid_and_stops_that_process
+    with_repo do |cli, root|
+      File.write(File.join(root, "brunch.yml"), "manager: local_process\ncommand: sleep 30\n")
+      cli.send(:worktree_activate, root)
+      first = cli.send(:current_worktree_entry, cli.send(:state)).last
+      first_pid = first.fetch("pid")
+      assert_equal "running", first.fetch("status")
+
+      cli.send(:worktree_stop, root)
+      cli.send(:worktree_activate, root)
+      resumed = cli.send(:current_worktree_entry, cli.send(:state)).last
+      resumed_pid = resumed.fetch("pid")
+      refute_equal first_pid, resumed_pid
+      assert_equal "running", resumed.fetch("status")
+      assert_equal "running", Brunch::Managers::LocalProcess.new(resumed.fetch("configuration")).status(resumed)
+
+      cli.send(:worktree_stop, root)
+      stopped = cli.send(:current_worktree_entry, cli.send(:state)).last
+      assert_equal "stopped", stopped.fetch("status")
+      refute Brunch::Managers::LocalProcess.new(stopped.fetch("configuration")).healthy?(stopped)
+    ensure
+      [first, resumed].compact.each do |entry|
+        Brunch::Managers::LocalProcess.new(entry.fetch("configuration")).stop(entry)
+      end
+    end
+  end
+
+  def test_legacy_local_process_state_does_not_start_a_duplicate_process
+    with_repo do |cli, root|
+      File.write(File.join(root, "brunch.yml"), "manager: local_process\ncommand: sleep 30\n")
+      cli.send(:worktree_activate, root)
+      original = cli.send(:current_worktree_entry, cli.send(:state)).last
+      cli.send(:with_state_lock) do |data|
+        cli.send(:current_worktree_entry, data).last.delete("process_started")
+      end
+
+      cli.send(:worktree_activate, root)
+      legacy = cli.send(:current_worktree_entry, cli.send(:state)).last
+      assert_equal original.fetch("pid"), legacy.fetch("pid")
+      assert_equal "unknown", Brunch::Managers::LocalProcess.new(legacy.fetch("configuration")).status(legacy)
+    ensure
+      Brunch::Managers::LocalProcess.new(original.fetch("configuration")).stop(original) if original
+    end
+  end
+
   def test_worktree_list_failure_and_missing_stale_path
     with_repo do |cli, root|
       failure = Struct.new(:success?).new(false)

@@ -298,6 +298,7 @@ command: bin/dev
 ```
 
 Brunch starts and stops the process together with the branch environment and stores its output under `.git/brunch/controls`.
+It records the process start time and checks its process group before sending a stop signal, then waits for the group to exit. If a running environment was saved by an older Brunch version without process identity, Brunch reports its status as unknown and does not signal or start another process until that process has exited.
 
 ### Custom commands
 

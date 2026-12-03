@@ -53,9 +53,9 @@ class BranchSettlementTest < Minitest::Test
   def test_process_info_parses_ps_and_handles_disappeared_process
     success = Struct.new(:success?).new(true)
     failure = Struct.new(:success?).new(false)
-    output = " 42 Mon Oct  5 18:30:24 2026 Ss /usr/bin/git\n"
+    output = " 42 123 Mon Oct  5 18:30:24 2026 Ss /usr/bin/git\n"
     Open3.stub(:capture2, [output, success]) do
-      assert_equal({ parent: 42, started: "Mon Oct 5 18:30:24 2026", state: "Ss", command: "/usr/bin/git" },
+      assert_equal({ parent: 42, group: 123, started: "Mon Oct 5 18:30:24 2026", state: "Ss", command: "/usr/bin/git" },
                    Brunch::BranchSettlement.process_info(123))
     end
     Open3.stub(:capture2, ["", failure]) { assert_nil Brunch::BranchSettlement.process_info(123) }

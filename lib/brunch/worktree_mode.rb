@@ -194,7 +194,7 @@ module Brunch
           with_state_lock { |data| data.fetch("worktrees").fetch(id)["current"] = ref }
           if worktree_manager(existing).resume(existing)
             with_state_lock do |data|
-              data.fetch("worktrees").fetch(id).fetch("environments").fetch(ref)["status"] = "running"
+              data.fetch("worktrees").fetch(id).fetch("environments")[ref] = existing.merge("status" => "running")
             end
             puts "Resumed #{ref} in #{path} at http://127.0.0.1:#{existing.fetch('port')}"
             return

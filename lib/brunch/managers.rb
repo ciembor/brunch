@@ -200,6 +200,8 @@ module Brunch
     end
 
     class LocalProcess < Base
+      STOP_WAIT_ATTEMPTS = 100
+
       def start(entry)
         log_directory = entry["source_type"] == "worktree" ? entry.fetch("control") : entry.fetch("snapshot")
         log_path = File.join(log_directory, ".brunch.log")
@@ -207,6 +209,10 @@ module Brunch
           Process.spawn(environment(entry), "sh", "-lc", @configuration.fetch("command"), chdir: entry.fetch("snapshot"),
                                                                                           out: [log_path, "a"], err: [log_path, "a"], pgroup: true)
         entry["log_path"] = log_path
+        entry.delete("process_started")
+        process = BranchSettlement.process_info(entry.fetch("pid"))
+        valid_process = process && process.fetch(:group) == entry.fetch("pid") && !process.fetch(:state).start_with?("Z")
+        entry["process_started"] = process.fetch(:started) if valid_process
         Process.detach(entry.fetch("pid"))
         true
       end
@@ -215,13 +221,32 @@ module Brunch
         pid = entry["pid"]
         return true unless pid
 
+        process = BranchSettlement.process_info(pid)
+        return process_absent?(pid) unless process
+        return true if process.fetch(:state).start_with?("Z")
+        return false unless entry["process_started"].is_a?(String)
+        return !group_running?(pid) unless process.fetch(:started) == entry.fetch("process_started") && process.fetch(:group) == pid
+
         Process.kill("TERM", -pid)
-        true
+        STOP_WAIT_ATTEMPTS.times do
+          return true unless group_running?(pid)
+
+          sleep 0.02
+        end
+        false
       rescue Errno::ESRCH
         true
+      rescue Errno::EPERM
+        false
       end
 
-      def status(entry) = running?(entry) ? "running" : "stopped"
+      def status(entry)
+        return "running" if running?(entry)
+        return "unknown" if entry["pid"] && !entry["process_started"] && !process_absent?(entry.fetch("pid"))
+
+        "stopped"
+      end
+
       def healthy?(entry) = running?(entry)
 
       def logs(entry, *arguments)
@@ -237,10 +262,32 @@ module Brunch
       private
 
       def running?(entry)
-        Process.kill(0, entry.fetch("pid"))
+        pid = entry["pid"]
+        return false unless pid && entry["process_started"].is_a?(String)
+
+        process = BranchSettlement.process_info(pid)
+        return false unless process
+
+        process.fetch(:started) == entry.fetch("process_started") && process.fetch(:group) == pid &&
+          !process.fetch(:state).start_with?("Z")
+      end
+
+      def process_absent?(pid)
+        Process.kill(0, pid)
+        false
+      rescue Errno::ESRCH
+        true
+      rescue Errno::EPERM
+        false
+      end
+
+      def group_running?(pid)
+        Process.kill(0, -pid)
         true
       rescue Errno::ESRCH
         false
+      rescue Errno::EPERM
+        true
       end
     end
 
