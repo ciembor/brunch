@@ -25,8 +25,8 @@ module Brunch
       end
 
       data
-    rescue JSON::ParserError => e
-      raise Errors::ConfigurationError, "Invalid Brunch state: #{e.message}"
+    rescue JSON::ParserError => error
+      raise Errors::ConfigurationError, "Invalid Brunch state: #{error.message}"
     end
 
     def write(value)

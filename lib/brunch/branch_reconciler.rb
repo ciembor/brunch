@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 module Brunch
+  # Reconciles queued branch deletion and rename events with Git's final refs.
   module BranchReconciler
     def record_deleted_branch(ref, oid)
       git = BranchSettlement.git_ancestor if ENV["BRUNCH_BRANCH_DELETION_HOOK"] == "1"
@@ -14,8 +15,8 @@ module Brunch
         recorded = true
       end
       BranchSettlement.spawn_worker(repo_root, ref, token) if recorded && git
-    rescue SystemCallError => e
-      warn "Could not start branch cleanup worker: #{e.message}; cleanup will run on the next Brunch command."
+    rescue SystemCallError => error
+      warn "Could not start branch cleanup worker: #{error.message}; cleanup will run on the next Brunch command."
     end
 
     def reconcile_deleted_branches

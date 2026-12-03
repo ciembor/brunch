@@ -5,6 +5,7 @@ require_relative "configuration"
 require_relative "compose_ports"
 
 module Brunch
+  # Assigns distinct available host ports and preserves Compose mapping identities.
   class PortAllocator
     def worktree_port_for(id, data, manager, base: Configuration::PORT_RANGE.begin, protocol: "tcp", host_ip: "", extra_reserved: [])
       reserved = (reserved_ports(data) + extra_reserved).to_set

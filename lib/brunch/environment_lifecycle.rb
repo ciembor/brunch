@@ -5,6 +5,7 @@ require "fileutils"
 require "yaml"
 
 module Brunch
+  # Coordinates worktree environment creation, restart, stop, and removal.
   module EnvironmentLifecycle
     def worktree_manager(entry) = Managers.build(entry.fetch("configuration"))
 
@@ -34,8 +35,8 @@ module Brunch
       entry["port"] = assignments.first.fetch("host") unless assignments.empty?
       entry["rendered_compose"] = target
       entry
-    rescue Psych::Exception => e
-      raise Errors::ConfigurationError, "Could not parse rendered Compose configuration: #{e.message}"
+    rescue Psych::Exception => error
+      raise Errors::ConfigurationError, "Could not parse rendered Compose configuration: #{error.message}"
     end
 
     def worktree_activate(path, force: false)

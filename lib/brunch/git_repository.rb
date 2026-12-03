@@ -5,6 +5,7 @@ require "fileutils"
 require "open3"
 
 module Brunch
+  # Owns Git queries and the committed control copy for each environment.
   class GitRepository
     def git_output(*arguments)
       output, status = Open3.capture2("git", *arguments)

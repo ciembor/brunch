@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Preserve managed files and state when a manager cannot stop or remove an
+  environment. Keep successfully removed environments removed when a later
+  cleanup step fails, so a retry only processes the remaining entries.
+- Track local process identity across resume and activation recovery, avoiding
+  signals to a reused PID and duplicate starts after an interrupted launch.
+- Correct automatic Compose port allocation for low container ports, repeated
+  publications of one container port, UDP listeners, and host address conflicts.
+- Serialize concurrent worktree activation and removal, and recover state after
+  interrupted port reservation or environment startup.
+- Extract configuration, state, Git, port allocation, lifecycle, and branch
+  reconciliation components from the CLI.
+
 ## 1.1.1 - 2026-10-16
 
 - Support the short port notation that older Podman Compose versions preserve

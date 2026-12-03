@@ -284,6 +284,10 @@ Docker Compose is the default manager:
 compose_file: compose.yaml
 ```
 
+If Compose cannot stop or tear down an environment, Brunch keeps its state and
+control files so the operation can be retried. Recreating an environment keeps
+named volumes; removing it deletes them.
+
 ### Podman Compose
 
 Podman Compose uses the same Compose file contract:
@@ -355,6 +359,10 @@ A branch checkout stops the previous environment in that worktree and starts the
 Other worktrees continue running.
 
 Removing a worktree removes its Brunch environments. Brunch keeps the information needed to shut down manager resources under `.git/brunch/controls`, so cleanup can still run after the worktree itself is gone.
+
+If cleanup fails partway through multiple branch environments, Brunch records
+each successful removal. Running cleanup again processes only those still
+present in state.
 
 If a custom `remove` command depends on project files, those files must be committed because cleanup after worktree removal uses the last committed state.
 

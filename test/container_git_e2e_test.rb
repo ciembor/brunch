@@ -332,8 +332,8 @@ class ContainerGitE2ETest < Minitest::Test
         return assert_equal expected, response.body if response.code == "200" && response.body == expected
 
         observation = "HTTP #{response.code}: #{response.body.inspect}"
-      rescue IOError, SystemCallError, Net::OpenTimeout, Net::ReadTimeout => e
-        observation = "#{e.class}: #{e.message}"
+      rescue IOError, SystemCallError, Net::OpenTimeout, Net::ReadTimeout => error
+        observation = "#{error.class}: #{error.message}"
       end
       raise "No HTTP response matching #{expected.inspect} on port #{port}; last #{observation}" if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
 

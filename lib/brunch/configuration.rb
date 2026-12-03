@@ -4,6 +4,7 @@ require "yaml"
 require_relative "errors"
 
 module Brunch
+  # Loads and validates the project configuration before a manager is built.
   class Configuration
     PORT_RANGE = (1024..49_151)
     CONFIGURATION_KEYS = %w[manager compose_file command commands preferred_port ports].freeze
@@ -15,8 +16,8 @@ module Brunch
       validate_configuration!(configured)
       { "manager" => "docker_compose", "compose_file" => "compose.yaml", "preferred_port" => 3000,
         "ports" => "manual" }.merge(configured)
-    rescue Psych::Exception => e
-      raise Errors::ConfigurationError, "Invalid brunch.yml: #{e.message}"
+    rescue Psych::Exception => error
+      raise Errors::ConfigurationError, "Invalid brunch.yml: #{error.message}"
     end
 
     def validate_configuration!(configured)

@@ -8,7 +8,14 @@ AllCops:
     - Gemfile
 
 Style/Documentation:
-  Enabled: false
+  Enabled: true
+  Include:
+    - lib/brunch/configuration.rb
+    - lib/brunch/state_repository.rb
+    - lib/brunch/git_repository.rb
+    - lib/brunch/port_allocator.rb
+    - lib/brunch/environment_lifecycle.rb
+    - lib/brunch/branch_reconciler.rb
 
 Style/StringLiterals:
   Enabled: false
@@ -24,6 +31,9 @@ Layout/LineLength:
 
 Naming/PredicateMethod:
   Enabled: false
+
+Naming/RescuedExceptionsVariableName:
+  PreferredName: error
 
 Style/FileOpen:
   Enabled: false

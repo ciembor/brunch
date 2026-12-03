@@ -33,11 +33,11 @@ module Brunch
         return worktree_command(arguments)
       end
       0
-    rescue ConfigurationError => e
-      warn e.message
+    rescue ConfigurationError => error
+      warn error.message
       64
-    rescue OperationError => e
-      warn e.message
+    rescue OperationError => error
+      warn error.message
       1
     end
 
