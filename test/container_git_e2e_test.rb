@@ -156,6 +156,38 @@ class ContainerGitE2ETest < Minitest::Test
     end
   end
 
+  def test_auto_ports_serves_two_host_ports_for_one_container_port
+    with_repository do |main, _directory|
+      first_port = free_port
+      second_port = free_port
+      second_port = free_port while second_port == first_port
+      File.write(File.join(main, "brunch.yml"), configuration(ports: "auto"))
+      File.write(File.join(main, "compose.yaml"), <<~YAML)
+        services:
+          web:
+            image: busybox:1.36
+            command: sh -c 'httpd -f -p 3000 -h /site'
+            volumes:
+              - .:/site:ro
+            ports:
+              - "127.0.0.1:#{first_port}:3000"
+              - "127.0.0.1:#{second_port}:3000"
+            stop_grace_period: 1s
+      YAML
+      commit_fixture(main)
+
+      run_cli(main, "activate")
+      entry = state(main).fetch("worktrees").values.first.fetch("environments").fetch("main")
+      mappings = entry.fetch("ports")
+      assert_equal 2, mappings.length
+      assert_equal([first_port, second_port], mappings.map { |mapping| mapping.fetch("host") })
+      rendered = YAML.safe_load_file(entry.fetch("rendered_compose"))
+      assert_equal([first_port, second_port], rendered.fetch("services").fetch("web").fetch("ports").map { |port| port.fetch("published") })
+      assert_http(first_port, "main\n")
+      assert_http(second_port, "main\n")
+    end
+  end
+
   def test_git_checkout_hook_automatically_switches_live_container
     skip "git-hooks-ext is unavailable" unless system("ghe", "--version", out: File::NULL, err: File::NULL)
 

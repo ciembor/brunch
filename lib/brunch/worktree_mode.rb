@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "digest"
+require "set"
 
 module Brunch
   module WorktreeMode
@@ -88,10 +89,11 @@ module Brunch
       [record, record.fetch("environments", {})[record["current"]]]
     end
 
-    def worktree_port_for(id, data, manager, base: preferred_port)
-      reserved = reserved_ports(data)
+    def worktree_port_for(id, data, manager, base: preferred_port, protocol: "tcp", host_ip: "", extra_reserved: [])
+      reserved = (reserved_ports(data) + extra_reserved).to_set
+      base = CLI::PORT_RANGE.begin unless CLI::PORT_RANGE.cover?(base)
       (base..CLI::PORT_RANGE.end).chain(CLI::PORT_RANGE.begin...base).find do |port|
-        !reserved.include?(port) && manager.port_available?(port)
+        !reserved.include?(port) && manager.port_available?(port, protocol: protocol, host_ip: host_ip)
       end || abort("No free port for worktree #{id}.")
     end
 
@@ -110,25 +112,30 @@ module Brunch
     def reserve_compose_ports(id, data, manager, mappings)
       record = data.fetch("worktrees").fetch(id)
       known = Array(record["ports"])
-      all_reserved = reserved_ports(data)
+      others = data.fetch("worktrees").reject { |worktree_id, _record| worktree_id == id }
+      reserved_elsewhere = reserved_ports("worktrees" => others).to_set
+      used = Set.new
       assignments = mappings.map do |mapping|
         existing = known.find { |candidate| ComposePorts.key(candidate) == ComposePorts.key(mapping) }
-        next existing if existing
-
-        preferred = mapping.fetch("published")
-        host = if known.empty? && record["port"] == preferred
-                 preferred
-               elsif !all_reserved.include?(preferred) && manager.port_available?(preferred)
-                 preferred
+        host = if existing && !used.include?(existing.fetch("host")) && !reserved_elsewhere.include?(existing.fetch("host"))
+                 existing.fetch("host")
                else
-                 worktree_port_for(id, data, manager, base: preferred)
+                 preferred = mapping.fetch("published")
+                 protocol = mapping.fetch("protocol")
+                 host_ip = mapping.fetch("host_ip")
+                 if !used.include?(preferred) && !reserved_elsewhere.include?(preferred) &&
+                    manager.port_available?(preferred, protocol: protocol, host_ip: host_ip)
+                   preferred
+                 else
+                   worktree_port_for(id, data, manager, base: preferred, protocol: protocol, host_ip: host_ip,
+                                                        extra_reserved: used.to_a)
+                 end
                end
         assignment = mapping.merge("host" => host)
-        known << assignment
-        all_reserved << host
+        used << host
         assignment
       end
-      record["ports"] = known
+      record["ports"] = assignments
       record["port"] = assignments.first.fetch("host") unless assignments.empty?
       assignments
     end

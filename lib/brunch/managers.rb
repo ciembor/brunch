@@ -26,12 +26,18 @@ module Brunch
         }
       end
 
-      def port_available?(port)
-        socket = TCPSocket.new("127.0.0.1", port)
-        socket.close
-        false
-      rescue Errno::ECONNREFUSED, Errno::EHOSTUNREACH, Errno::ENETUNREACH
+      def port_available?(port, protocol: "tcp", host_ip: "")
+        address = host_ip.empty? ? "0.0.0.0" : host_ip
+        family = address.include?(":") ? Socket::AF_INET6 : Socket::AF_INET
+        type = protocol == "udp" ? Socket::SOCK_DGRAM : Socket::SOCK_STREAM
+        socket = Socket.new(family, type, 0)
+        socket.bind(Socket.sockaddr_in(port, address))
+        socket.listen(1) if type == Socket::SOCK_STREAM
         true
+      rescue Errno::EADDRINUSE, Errno::EACCES, Errno::EADDRNOTAVAIL, Errno::EAFNOSUPPORT, SocketError
+        false
+      ensure
+        socket&.close
       end
 
       def stop(_entry) = true
@@ -108,9 +114,12 @@ module Brunch
         [nil, error]
       end
 
-      def port_available?(port)
+      def port_available?(port, protocol: "tcp", host_ip: "")
         ports, = Open3.capture2(*ports_command)
-        return false if ports.match?(/:#{port}->/)
+        published = ports.scan(%r{([^,\s]+?):(\d+)->\d+/(tcp|udp)})
+        return false if published.any? do |address, mapped_port, mapped_protocol|
+          mapped_port.to_i == port && mapped_protocol == protocol && host_ip_conflict?(address, host_ip)
+        end
 
         super
       end
@@ -134,6 +143,12 @@ module Brunch
       end
 
       private
+
+      def host_ip_conflict?(bound, requested)
+        return true if requested.empty? || %w[0.0.0.0 ::].include?(bound)
+
+        bound == requested || (requested == "0.0.0.0" && !bound.include?(":")) || (requested == "::" && bound.include?(":"))
+      end
 
       def compose_command(entry, *arguments)
         directory = compose_directory(entry)

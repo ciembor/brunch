@@ -25,7 +25,7 @@ class WorktreeContractTest < Minitest::Test
 
     def available? = available
     def status(_entry) = status_result
-    def port_available?(_port) = true
+    def port_available?(_port, **_options) = true
 
     def create(entry)
       events << [:create, entry.fetch("ref")]
@@ -193,7 +193,7 @@ class WorktreeContractTest < Minitest::Test
       File.open(File.join(root, "brunch.yml"), "a") { |file| file.write("manager: docker_compose\n") }
       manager = Object.new
       manager.define_singleton_method(:available?) { true }
-      manager.define_singleton_method(:port_available?) { |_port| true }
+      manager.define_singleton_method(:port_available?) { |_port, **_options| true }
       manager.define_singleton_method(:create) { |_entry| true }
       manager.define_singleton_method(:start) { |_entry| true }
       Brunch::Managers.stub(:build, manager) do
@@ -244,12 +244,31 @@ class WorktreeContractTest < Minitest::Test
     end
   end
 
+  def test_auto_ports_renders_two_publications_of_the_same_container_port
+    with_repo do |cli, root|
+      File.write(File.join(root, "compose.yaml"), "services: {}\n")
+      File.write(File.join(root, "brunch.yml"), "manager: docker_compose\nports: auto\n")
+      manager = ManagerDouble.new
+      manager.define_singleton_method(:render_compose) do |_entry|
+        ["services:\n  web:\n    ports:\n      - '8080:80'\n      - '8081:80'\n", nil]
+      end
+      Brunch::Managers.stub(:build, manager) do
+        cli.send(:worktree_activate, root)
+      end
+      entry = cli.send(:current_worktree_entry, cli.send(:state)).last
+      assert_equal([8080, 8081], entry.fetch("ports").map { |mapping| mapping.fetch("host") })
+      rendered = YAML.safe_load_file(entry.fetch("rendered_compose"))
+      assert_equal ["8080:80", "8081:80"], rendered.fetch("services").fetch("web").fetch("ports")
+    end
+  end
+
   def test_auto_ports_reuse_known_mappings_and_fall_back_when_preferred_port_is_taken
     with_repo do |cli, _root|
       manager = ManagerDouble.new
       data = { "worktrees" => {
         "other" => { "port" => 3001, "ports" => [{ "service" => "other", "target" => 3001, "protocol" => "tcp", "host_ip" => "", "host" => 3001 }] },
-        "current" => { "port" => 3000, "ports" => [{ "service" => "web", "target" => 3000, "protocol" => "tcp", "host_ip" => "", "host" => 3000 }] }
+        "current" => { "port" => 3000, "ports" => [{ "service" => "web", "target" => 3000, "protocol" => "tcp", "host_ip" => "",
+                                                     "published" => 3000, "host" => 3000 }] }
       } }
       mappings = [{ "service" => "web", "target" => 3000, "protocol" => "tcp", "host_ip" => "", "published" => 3000 },
                   { "service" => "mail", "target" => 8025, "protocol" => "tcp", "host_ip" => "", "published" => 3001 }]
@@ -257,6 +276,92 @@ class WorktreeContractTest < Minitest::Test
       hosts = assignments.map { |mapping| mapping.fetch("host") }
       assert_equal [3000, 3002], hosts
       assert_equal 2, data.fetch("worktrees").fetch("current").fetch("ports").length
+    end
+  end
+
+  def test_auto_ports_assigns_distinct_hosts_to_same_target_and_reuses_them_after_reordering
+    with_repo do |cli, _root|
+      manager = ManagerDouble.new
+      data = { "worktrees" => { "current" => { "port" => 8080, "ports" => [] } } }
+      mappings = [8080, 8081].map do |published|
+        { "service" => "web", "target" => 3000, "protocol" => "tcp", "host_ip" => "", "published" => published }
+      end
+      first = cli.send(:reserve_compose_ports, "current", data, manager, mappings)
+      assert_equal([8080, 8081], first.map { |mapping| mapping.fetch("host") })
+      reordered = cli.send(:reserve_compose_ports, "current", data, manager, mappings.reverse)
+      assert_equal([8081, 8080], reordered.map { |mapping| mapping.fetch("host") })
+      assert_equal 2, data.fetch("worktrees").fetch("current").fetch("ports").length
+    end
+  end
+
+  def test_auto_ports_does_not_reuse_a_host_twice_during_one_allocation
+    with_repo do |cli, _root|
+      manager = ManagerDouble.new
+      data = { "worktrees" => { "current" => { "port" => 3000, "ports" => [] } } }
+      mappings = %w[web mail].map do |service|
+        { "service" => service, "target" => 3000, "protocol" => "tcp", "host_ip" => "", "published" => 3000 }
+      end
+      assignments = cli.send(:reserve_compose_ports, "current", data, manager, mappings)
+      assert_equal([3000, 3001], assignments.map { |mapping| mapping.fetch("host") })
+    end
+  end
+
+  def test_auto_ports_repairs_duplicate_or_conflicting_saved_hosts
+    with_repo do |cli, _root|
+      manager = ManagerDouble.new
+      mappings = [8080, 8081].map do |published|
+        { "service" => "web", "target" => 3000, "protocol" => "tcp", "host_ip" => "", "published" => published }
+      end
+      known = mappings.map { |mapping| mapping.merge("host" => 3000) }
+      data = { "worktrees" => { "current" => { "port" => 3000, "ports" => known } } }
+      repaired = cli.send(:reserve_compose_ports, "current", data, manager, mappings)
+      assert_equal([3000, 8081], repaired.map { |mapping| mapping.fetch("host") })
+
+      data.fetch("worktrees")["other"] = { "port" => 3000 }
+      reassigned = cli.send(:reserve_compose_ports, "current", data, manager, mappings)
+      assert_equal([8080, 8081], reassigned.map { |mapping| mapping.fetch("host") })
+    end
+  end
+
+  def test_auto_ports_skips_udp_port_held_by_another_process
+    with_repo do |cli, _root|
+      udp = UDPSocket.new
+      udp.bind("127.0.0.1", 0)
+      occupied = udp.addr[1]
+      data = { "worktrees" => { "current" => { "port" => occupied, "ports" => [] } } }
+      mapping = { "service" => "dns", "target" => 53, "protocol" => "udp", "host_ip" => "127.0.0.1", "published" => occupied }
+      manager = Brunch::Managers::Base.new({})
+      assignments = cli.send(:reserve_compose_ports, "current", data, manager, [mapping])
+      refute_equal occupied, assignments.first.fetch("host")
+      assert Brunch::CLI::PORT_RANGE.cover?(assignments.first.fetch("host"))
+    ensure
+      udp&.close unless udp&.closed?
+    end
+  end
+
+  def test_auto_ports_falls_back_when_published_host_is_outside_allocation_range
+    with_repo do |cli, _root|
+      manager = ManagerDouble.new
+      data = { "worktrees" => { "current" => { "port" => 3000, "ports" => [] } } }
+      mapping = { "service" => "web", "target" => 80, "protocol" => "tcp", "host_ip" => "", "published" => 65_535 }
+      assert_equal 65_535, cli.send(:reserve_compose_ports, "current", data, manager, [mapping]).first.fetch("host")
+      manager.define_singleton_method(:port_available?) do |port, **_options|
+        port != 65_535
+      end
+      data.fetch("worktrees").fetch("current")["ports"] = []
+      assert_equal Brunch::CLI::PORT_RANGE.begin,
+                   cli.send(:reserve_compose_ports, "current", data, manager, [mapping]).first.fetch("host")
+    end
+  end
+
+  def test_port_allocation_reports_exhaustion_without_changing_assignments
+    with_repo do |cli, _root|
+      manager = ManagerDouble.new
+      occupied = Brunch::CLI::PORT_RANGE.map { |port| { "host" => port } }
+      data = { "worktrees" => { "other" => { "ports" => occupied }, "current" => { "port" => nil, "ports" => [] } } }
+      error = assert_raises(SystemExit) { cli.send(:worktree_port_for, "current", data, manager) }
+      assert_equal 1, error.status
+      assert_empty data.fetch("worktrees").fetch("current").fetch("ports")
     end
   end
 

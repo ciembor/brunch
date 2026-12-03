@@ -5,6 +5,8 @@ module Brunch
   # only published host ports. Keeping this separate from the source YAML lets
   # Brunch use existing Compose projects without asking them to add variables.
   module ComposePorts
+    PORT_RANGE = (1..65_535)
+
     module_function
 
     def extract(document)
@@ -36,7 +38,8 @@ module Brunch
     end
 
     def key(mapping)
-      [mapping.fetch("service"), mapping.fetch("target"), mapping.fetch("protocol"), mapping.fetch("host_ip")]
+      [mapping.fetch("service"), mapping.fetch("target"), mapping.fetch("protocol"), mapping.fetch("host_ip"),
+       mapping.fetch("published")]
     end
 
     def published_mapping(service, port)
@@ -81,7 +84,7 @@ module Brunch
 
     def integer(value, description)
       Integer(value).tap do |port|
-        raise CLI::ConfigurationError, "Invalid #{description}: #{value.inspect}." unless CLI::PORT_RANGE.cover?(port)
+        raise CLI::ConfigurationError, "Invalid #{description}: #{value.inspect}." unless PORT_RANGE.cover?(port)
       end
     rescue ArgumentError, TypeError
       raise CLI::ConfigurationError, "Invalid #{description}: #{value.inspect}."

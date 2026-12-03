@@ -145,6 +145,47 @@ class ManagersContractTest < Minitest::Test
     end
   end
 
+  def test_port_probe_uses_requested_protocol_and_bind_address
+    base = Brunch::Managers::Base.new({})
+    udp = UDPSocket.new
+    udp.bind("127.0.0.1", 0)
+    port = udp.addr[1]
+    refute base.port_available?(port, protocol: "udp", host_ip: "127.0.0.1")
+    refute base.port_available?(port, protocol: "udp", host_ip: "0.0.0.0")
+    assert base.port_available?(port, protocol: "tcp", host_ip: "127.0.0.1")
+    udp.close
+    assert base.port_available?(port, protocol: "udp", host_ip: "127.0.0.1")
+    Socket.stub(:new, lambda { |family, *_arguments|
+      assert_equal Socket::AF_INET6, family
+      raise Errno::EAFNOSUPPORT
+    }) do
+      refute base.port_available?(port, protocol: "udp", host_ip: "::1")
+    end
+  ensure
+    udp&.close unless udp&.closed?
+  end
+
+  def test_compose_port_probe_matches_protocol_and_host_address
+    manager = Brunch::Managers::DockerCompose.new({})
+    server = TCPServer.new("127.0.0.1", 0)
+    port = server.addr[1]
+    server.close
+    published = "127.0.0.1:#{port}->80/udp, :::#{port}->80/tcp"
+    Open3.stub(:capture2, [published, nil]) do
+      refute manager.port_available?(port, protocol: "udp", host_ip: "127.0.0.1")
+      refute manager.port_available?(port, protocol: "tcp", host_ip: "127.0.0.1")
+    end
+    Open3.stub(:capture2, ["127.0.0.1:#{port}->80/udp", nil]) do
+      assert manager.port_available?(port, protocol: "tcp", host_ip: "127.0.0.1")
+    end
+    refute manager.send(:host_ip_conflict?, "127.0.0.1", "127.0.0.2")
+    assert manager.send(:host_ip_conflict?, "0.0.0.0", "127.0.0.2")
+    assert manager.send(:host_ip_conflict?, "127.0.0.1", "0.0.0.0")
+    assert manager.send(:host_ip_conflict?, "::1", "::")
+  ensure
+    server&.close unless server&.closed?
+  end
+
   def test_compose_resume_reports_start_failure
     with_entry do |entry|
       manager = Brunch::Managers::DockerCompose.new({})

@@ -110,6 +110,8 @@ host port, and writes a private generated configuration under `.git/brunch/`.
 It never changes the repository's `compose.yaml`. The first worktree keeps the
 declared ports whenever they are free; additional worktrees receive free ports
 for every published service port.
+Container ports can use the full range from 1 to 65535. When a declared host
+port is unavailable, Brunch chooses a free host port from 1024 to 49151.
 
 For example, this requires no variables in the Compose file:
 
@@ -129,6 +131,9 @@ services:
 ```bash
 brunch port web 3000
 ```
+
+If the same service publishes one container port more than once, `brunch ports`
+shows each host port. `brunch port SERVICE CONTAINER-PORT` returns the first one.
 
 Only `ports:` entries that publish a host port are managed; internal service
 ports and `expose:` remain unchanged. `BRUNCH_PORT` continues to contain the
