@@ -11,9 +11,17 @@ module Brunch
         def healthy?(entry)
           return false unless available?
 
+          observed_running(entry) == true
+        end
+
+        # This implements the shared instance status contract for Compose managers.
+        # :reek:UtilityFunction
+        def observed_running(entry)
           output, status = Open3.capture2("podman", "ps", "--filter",
                                           "label=com.docker.compose.project=#{entry.fetch('project')}", "--quiet")
-          status.success? && !output.strip.empty?
+          return unless status.success?
+
+          !output.strip.empty?
         end
 
         def self.compose_commands(entry) = ComposeCommands::Podman.new(entry)

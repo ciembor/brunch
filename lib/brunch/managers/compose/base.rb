@@ -38,8 +38,14 @@ module Brunch
         def status(entry)
           return "unavailable" unless available?
 
-          healthy?(entry) ? "running" : "stopped"
+          case observed_running(entry)
+          when true then "running"
+          when false then "stopped"
+          else "unknown"
+          end
         end
+
+        def observed_running(entry) = healthy?(entry)
 
         def logs(entry, *arguments)
           arguments = ["--tail", "100"] if arguments.empty?

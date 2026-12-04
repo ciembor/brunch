@@ -83,6 +83,11 @@ class ManagersContractTest < Minitest::Test
           refute manager.healthy?(entry)
           assert_equal "stopped", manager.status(entry)
         end
+        failure = Struct.new(:success?).new(false)
+        Open3.stub(:capture2, ["", failure]) do
+          refute manager.healthy?(entry)
+          assert_equal "unknown", manager.status(entry)
+        end
         manager.define_singleton_method(:available?) { false }
         assert_equal "unavailable", manager.status(entry)
         refute manager.healthy?(entry)

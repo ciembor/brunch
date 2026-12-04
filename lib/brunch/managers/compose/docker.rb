@@ -11,8 +11,14 @@ module Brunch
         def healthy?(entry)
           return false unless available?
 
+          observed_running(entry) == true
+        end
+
+        def observed_running(entry)
           output, status = Open3.capture2(*self.class.compose_commands(entry).command("ps", "--status", "running", "--quiet"))
-          status.success? && !output.strip.empty?
+          return unless status.success?
+
+          !output.strip.empty?
         end
 
         def self.compose_commands(entry) = ComposeCommands::Docker.new(entry)
