@@ -61,6 +61,14 @@ class WorktreeConcurrencyTest < Minitest::Test
         end
       end
       Brunch::Managers::LocalProcess.prepend(hook)
+    elsif stage == "slow_stop"
+      hook = Module.new do
+        define_method(:stop) do |entry|
+          barrier.call
+          super(entry)
+        end
+      end
+      Brunch::Managers::Command.prepend(hook)
     elsif stage == "before_lock"
       hook = Module.new do
         define_method(:with_worktree_lock) do |id, &block|
@@ -168,11 +176,37 @@ class WorktreeConcurrencyTest < Minitest::Test
         recovered = current_entry(root)
         refute_equal original.fetch("pid"), recovered.fetch("pid")
         assert_equal "running", recovered.fetch("status")
+        Timeout.timeout(2) { sleep 0.01 until File.read(File.join(root, "starts")).size == 2 }
         assert_equal 2, File.read(File.join(root, "starts")).size
       ensure
         finish_child(child)
         entry = current_entry(root)
         Brunch::Managers::LocalProcess.new(entry.fetch("configuration")).stop(entry)
+      end
+    end
+  end
+
+  def test_slow_stop_does_not_block_an_independent_worktree
+    with_repo do |root|
+      Dir.mktmpdir("brunch-other-worktree") do |directory|
+        other = File.join(directory, "other")
+        assert system("git", "-C", root, "worktree", "add", "--quiet", "-b", "feature", other)
+        assert_equal 0, run_brunch(root, "activate")
+        child = spawn_child(root, "stop", "slow_stop")
+        released = false
+        begin
+          wait_for_barrier(child)
+          assert_equal 0, Timeout.timeout(8) { run_brunch(other, "activate") }
+          assert_equal 2, state(root).fetch("worktrees").size
+          release(child)
+          released = true
+          assert_child_success(child)
+          root_record = state(root).fetch("worktrees").values.find { |record| record.fetch("path") == File.realpath(root) }
+          assert_equal "stopped", root_record.fetch("environments").fetch("main").fetch("status")
+        ensure
+          release(child) unless released
+          finish_child(child)
+        end
       end
     end
   end
