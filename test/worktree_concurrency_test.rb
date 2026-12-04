@@ -63,7 +63,7 @@ class WorktreeConcurrencyTest < Minitest::Test
     end
     Dir.chdir(root) do
       cli = Brunch::CLI.new
-      operation == "remove" ? cli.send(:environment_lifecycle).worktree_remove( root) : cli.send(:environment_lifecycle).worktree_activate( root)
+      operation == "remove" ? cli.send(:environment_lifecycle).remove( root) : cli.send(:environment_lifecycle).activate( root)
     end
   RUBY
 
@@ -147,9 +147,9 @@ class WorktreeConcurrencyTest < Minitest::Test
       assert system("git", "-C", root, "switch", "--quiet", "-c", "feature")
       assert_equal 0, run_brunch(root, "activate")
       cli = Brunch::CLI.new
-      assert_raises(Brunch::Errors::OperationError) { Dir.chdir(root) { cli.send(:environment_lifecycle).worktree_remove(root) } }
+      assert_raises(Brunch::Errors::OperationError) { Dir.chdir(root) { cli.send(:environment_lifecycle).remove(root) } }
       assert_equal ["feature"], state(root).fetch("worktrees").values.first.fetch("environments").keys
-      Dir.chdir(root) { cli.send(:environment_lifecycle).worktree_remove(root) }
+      Dir.chdir(root) { cli.send(:environment_lifecycle).remove(root) }
       assert_empty state(root).fetch("worktrees")
       assert_equal %w[main feature], File.readlines(File.join(root, "removed"), chomp: true)
     end

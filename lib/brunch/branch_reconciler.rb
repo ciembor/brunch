@@ -24,6 +24,14 @@ module Brunch
       names.each { |ref| reconcile_branch_ref(ref, refs) }
     end
 
+    def self.missing_branch_names(data)
+      names = data.fetch("worktrees", {}).values.flat_map { |record| record.fetch("environments", {}).keys }.uniq
+      deleted = data.fetch("deleted_branches", {}).keys
+      (names - deleted).reject { |ref| ref.start_with?("detached-") }
+    end
+
+    private
+
     def local_branch_refs = @git_repository.local_branch_refs
 
     def renamed_branch(old_ref, old_oid, refs) = @git_repository.renamed_branch(old_ref, old_oid, refs)
@@ -33,14 +41,6 @@ module Brunch
     end
 
     def remove_branch_environments(ref) = environment_store.remove(ref)
-
-    def self.missing_branch_names(data)
-      names = data.fetch("worktrees", {}).values.flat_map { |record| record.fetch("environments", {}).keys }.uniq
-      deleted = data.fetch("deleted_branches", {}).keys
-      (names - deleted).reject { |ref| ref.start_with?("detached-") }
-    end
-
-    private
 
     attr_reader :environment_store, :deletion_reconciler
 

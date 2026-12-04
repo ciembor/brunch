@@ -54,21 +54,21 @@ module Brunch
       in ["worktree-event", "worktree-created", path, *_]
         activate_if_directory(path)
       in ["worktree-event", "worktree-removed" | "worktree-pruned", path, *_]
-        @lifecycle.worktree_remove(path)
+        @lifecycle.remove(path)
       in ["worktree-event", "worktree-moved", old_path, new_path, *_]
-        @lifecycle.worktree_move(old_path, new_path)
+        @lifecycle.move(old_path, new_path)
       in ["worktree-event", "worktree-repaired", path, *_]
         repair_if_directory(path)
       in ["activate"] then activate_current_worktree
-      in ["restart"] then @lifecycle.worktree_activate(@repo_root, force: true)
+      in ["restart"] then @lifecycle.activate(@repo_root, force: true)
       in ["start", ref]
         raise Errors::OperationError, "Start the checked-out branch from its worktree." unless ref == @git_repository.worktree_ref(@repo_root).first
 
         activate_current_worktree
-      in ["stop"] then @lifecycle.worktree_stop(@repo_root)
+      in ["stop"] then @lifecycle.stop(@repo_root)
       in ["branch-deleted", ref, oid] then @branch_reconciler.record_deleted_branch(ref, oid)
       in ["branch-settled", ref, token] then @branch_reconciler.settle_deleted_branch(ref, token)
-      in ["cleanup"] | ["register", _] then @lifecycle.worktree_cleanup
+      in ["cleanup"] | ["register", _] then @lifecycle.cleanup
       in ["status"] then worktree_status
       in ["list"] | ["ports"] then worktree_ports
       in ["watch"] then worktree_watch
@@ -88,15 +88,15 @@ module Brunch
     private
 
     def activate_if_directory(path)
-      @lifecycle.worktree_activate(path) if File.directory?(path)
+      @lifecycle.activate(path) if File.directory?(path)
     end
 
     def repair_if_directory(path)
-      @lifecycle.worktree_repair(path) if File.directory?(path)
+      @lifecycle.repair(path) if File.directory?(path)
     end
 
     def activate_current_worktree
-      @lifecycle.worktree_activate(@repo_root)
+      @lifecycle.activate(@repo_root)
     end
 
     def worktree_status

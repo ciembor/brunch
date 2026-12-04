@@ -76,5 +76,7 @@ module Brunch
 
       raise Errors::ConfigurationError, "ports: auto requires a Docker Compose or Podman Compose manager."
     end
+
+    private :validate_values!, :validate_keys!, :manager_type!, :validate_port!, :validate_ports!
   end
 end

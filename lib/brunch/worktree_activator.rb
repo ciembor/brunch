@@ -23,7 +23,7 @@ module Brunch
       @activation_flow = activation_flow
     end
 
-    def worktree_activate(path, force: false)
+    def activate(path, force: false)
       path = File.realpath(path)
       id = @git_repository.worktree_identity(path)
       @state_repository.with_worktree_lock(id) { activate_locked(activation_for(id, path, force)) }

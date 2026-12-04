@@ -61,5 +61,7 @@ module Brunch
       entry["rendered_compose"] = target
       entry
     end
+
+    private :perform_render, :persist_render, :load_document, :assign_ports
   end
 end

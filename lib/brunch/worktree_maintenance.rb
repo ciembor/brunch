@@ -28,7 +28,7 @@ module Brunch
       @reporter = reporter
     end
 
-    def worktree_stop(path)
+    def stop(path)
       id = @git_repository.worktree_identity(path)
       @state_repository.with_worktree_lock(id) { @state_repository.with_state_lock { |data| stop_current(data, id) } }
     end
@@ -48,7 +48,7 @@ module Brunch
       @reporter.notice("Stopped #{project}.")
     end
 
-    def worktree_remove(path)
+    def remove(path)
       path = @git_repository.canonical_worktree_path(path)
       id = @state_repository.worktree_id_at(path)
       return unless id
@@ -75,18 +75,18 @@ module Brunch
       @state_repository.with_state_lock { |locked| locked.fetch("worktrees").fetch(id).fetch("environments").delete(ref) }
     end
 
-    def worktree_move(old_path, new_path)
+    def move(old_path, new_path)
       old_path = @git_repository.canonical_worktree_path(old_path)
       new_path = File.realpath(new_path)
       id = @state_repository.worktree_id_at(old_path)
-      return @activator.worktree_activate(new_path) unless id
+      return @activator.activate(new_path) unless id
 
       move_known(WorktreeMove.new(id, new_path))
     end
 
     def move_known(move)
       @state_repository.with_worktree_lock(move.id) { move_locked(move) }
-      @activator.worktree_activate(move.path, force: true)
+      @activator.activate(move.path, force: true)
     end
 
     def move_locked(move)
@@ -101,18 +101,18 @@ module Brunch
       raise Errors::OperationError, "Could not stop environment during worktree move." unless @manager_factory.build(entry.fetch("configuration")).stop(entry)
     end
 
-    def worktree_repair(path)
+    def repair(path)
       path = File.realpath(path)
       record = @state_repository.read.fetch("worktrees", {})[@git_repository.worktree_identity(path)]
       recorded_path = record&.fetch("path")
       if recorded_path && recorded_path != path
-        worktree_move(recorded_path, path)
+        move(recorded_path, path)
       else
-        @activator.worktree_activate(path)
+        @activator.activate(path)
       end
     end
 
-    def worktree_cleanup
+    def cleanup
       paths = @git_repository.worktree_paths
       snapshot = CleanupSnapshot.new(current_identities(paths), paths)
       @state_repository.read.fetch("worktrees", {}).each { |id, record| reconcile_worktree(id, record, snapshot) }
@@ -123,9 +123,9 @@ module Brunch
       path = record.fetch("path")
       actual_path = identities[id]
       if actual_path && actual_path != path
-        worktree_move(path, actual_path)
+        move(path, actual_path)
       elsif !paths.include?(path)
-        worktree_remove(path)
+        remove(path)
       end
     end
 
@@ -136,5 +136,8 @@ module Brunch
         result[@git_repository.worktree_identity(path)] = path if File.directory?(path)
       end
     end
+
+    private :stop_current, :stop_entry!, :remove_locked, :remove_record, :remove_environment,
+            :move_known, :move_locked, :stop_for_move, :reconcile_worktree
   end
 end

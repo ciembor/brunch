@@ -29,6 +29,8 @@ module Brunch
       Reporter.exit_status(error)
     end
 
+    private
+
     def ensure_repository_directory
       Dir.chdir(repo_root) unless Dir.pwd == repo_root
     end
@@ -50,8 +52,6 @@ module Brunch
       branch_reconciler.reconcile_deleted_branches
       branch_reconciler.reconcile_missing_branches
     end
-
-    private
 
     def worktree_command(arguments) = command_router.dispatch(arguments)
 

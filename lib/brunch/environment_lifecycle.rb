@@ -8,16 +8,16 @@ module Brunch
       @maintenance = maintenance
     end
 
-    def worktree_activate(path, force: false) = @activator.worktree_activate(path, force: force)
+    def activate(path, force: false) = @activator.activate(path, force: force)
 
-    def worktree_stop(path) = @maintenance.worktree_stop(path)
+    def stop(path) = @maintenance.stop(path)
 
-    def worktree_remove(path) = @maintenance.worktree_remove(path)
+    def remove(path) = @maintenance.remove(path)
 
-    def worktree_move(old_path, new_path) = @maintenance.worktree_move(old_path, new_path)
+    def move(old_path, new_path) = @maintenance.move(old_path, new_path)
 
-    def worktree_repair(path) = @maintenance.worktree_repair(path)
+    def repair(path) = @maintenance.repair(path)
 
-    def worktree_cleanup = @maintenance.worktree_cleanup
+    def cleanup = @maintenance.cleanup
   end
 end
