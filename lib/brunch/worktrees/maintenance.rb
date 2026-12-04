@@ -118,12 +118,11 @@ module Brunch
       end
 
       def reconcile_worktree(id, record, snapshot)
-        identities, paths = snapshot.to_h.fetch_values(:identities, :paths)
         path = record.fetch("path")
-        actual_path = identities[id]
+        actual_path = snapshot.identities[id]
         if actual_path && actual_path != path
           move(path, actual_path)
-        elsif !paths.include?(path)
+        elsif !snapshot.paths.include?(path)
           remove(path)
         end
       end

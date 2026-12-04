@@ -6,8 +6,7 @@ module Brunch
       # Owns the mutable state for one worktree during activation.
       class Record
         def self.reserve_from(data, activation)
-          id, path = activation.to_h.fetch_values(:id, :path)
-          record = (data["worktrees"] ||= {})[id] ||= { "path" => path, "environments" => {} }
+          record = (data["worktrees"] ||= {})[activation.id] ||= { "path" => activation.path, "environments" => {} }
           new(record, data, activation)
         end
 
@@ -38,8 +37,8 @@ module Brunch
         end
 
         def mark_starting
-          ref, entry = @activation.to_h.fetch_values(:ref, :entry)
-          @record.fetch("environments")[ref] = entry
+          ref = @activation.ref
+          @record.fetch("environments")[ref] = @activation.entry
           @record["current"] = ref
         end
       end
