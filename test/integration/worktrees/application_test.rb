@@ -127,6 +127,23 @@ class WorktreeApplicationTest < WorktreeContractSupport
     end
   end
 
+  def test_failed_logs_command_returns_nonzero
+    with_repo do |cli, root|
+      File.write(File.join(root, "brunch.yml"), <<~YAML)
+        manager: command
+        commands:
+          start: "true"
+          stop: "true"
+          remove: "true"
+          logs: "false"
+      YAML
+      assert_equal 0, cli.start(["activate"])
+
+      _output, error = capture_io { assert_equal 1, cli.start(["logs"]) }
+      assert_includes error, "Could not read logs for main."
+    end
+  end
+
   def test_repair_selects_move_or_activation
     with_repo do |cli, root|
       id = cli.send(:git_repository).worktree_identity(root)

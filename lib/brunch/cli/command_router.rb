@@ -143,7 +143,9 @@ module Brunch
 
       def worktree_logs(arguments)
         entry = current_entry!
-        worktree_manager(entry).logs(entry, *arguments)
+        return true if worktree_manager(entry).logs(entry, *arguments)
+
+        raise Brunch::Runtime::Errors::OperationError, "Could not read logs for #{entry.fetch('ref')}."
       end
 
       def worktree_run(command)
