@@ -26,7 +26,10 @@ module Brunch
 
       def self.read_configuration(root)
         path = File.join(root, "brunch.yml")
-        File.file?(path) ? YAML.safe_load_file(path, permitted_classes: [], aliases: false) || {} : {}
+        return {} unless File.file?(path)
+
+        value = YAML.safe_load_file(path, permitted_classes: [], aliases: false)
+        value.nil? ? {} : value
       end
 
       def validate_configuration!(configured)

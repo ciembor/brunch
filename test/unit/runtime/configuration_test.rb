@@ -13,12 +13,14 @@ class ConfigurationTest < Minitest::Test
       assert_equal 3000, default.fetch("preferred_port")
       assert_equal "manual", default.fetch("ports")
       refute default.key?("mode")
+      File.write(File.join(root, "brunch.yml"), "")
+      assert_equal default, configuration.load(root)
       File.write(File.join(root, "brunch.yml"), "manager: command\npreferred_port: 4000\ncommands:\n  start: 'true'\n  stop: 'true'\n  remove: 'true'\n")
       assert_equal 4000, configuration.load(root).fetch("preferred_port")
       assert_equal "command", configuration.load(root).fetch("manager")
 
       invalid = [
-        "- invalid\n", "mode: branches\n", "port_mode: shared\n", "lifecycle: active_only\n",
+        "false\n", "true\n", "0\n", "hello\n", "- invalid\n", "mode: branches\n", "port_mode: shared\n", "lifecycle: active_only\n",
         "shared_port: 3000\n", "ports: automatic\n", "preferred_port: 0\n", "preferred_port: 49152\n",
         "preferred_port: '3000'\n", "manager: missing\n", "compose_file: ''\n",
         "manager: local_process\n", "manager: command\n", "manager: command\ncommands: []\n",
