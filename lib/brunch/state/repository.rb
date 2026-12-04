@@ -43,13 +43,52 @@ module Brunch
 
       def validate_state!(data)
         raise Brunch::Runtime::Errors::ConfigurationError, "Invalid Brunch state: expected a JSON object." unless data.is_a?(Hash)
-        return unless self.class.legacy_state?(data)
 
-        raise Brunch::Runtime::Errors::ConfigurationError, "Legacy branch state found in .git/brunch/state.json; stop old environments before upgrading."
+        validator = self.class
+        if validator.legacy_state?(data)
+          raise Brunch::Runtime::Errors::ConfigurationError, "Legacy branch state found in .git/brunch/state.json; stop old environments before upgrading."
+        end
+
+        return if validator.valid_state?(data)
+
+        raise Brunch::Runtime::Errors::ConfigurationError, "Invalid Brunch state: malformed worktree or branch data."
       end
 
       def self.legacy_state?(data)
-        data.fetch("environments", {}).any? || data.key?("active_ref")
+        data.key?("environments") || data.key?("active_ref")
+      end
+
+      def self.valid_state?(data)
+        worktrees = data["worktrees"]
+        deleted = data.fetch("deleted_branches", {})
+        worktrees.is_a?(Hash) && worktrees.each_value.all? { |record| valid_worktree?(record) } &&
+          deleted.is_a?(Hash) && deleted.each_value.all? { |event| valid_deletion?(event) }
+      end
+
+      def self.valid_worktree?(record)
+        return false unless record.is_a?(Hash)
+        return false unless valid_environments?(record.fetch("environments", {}))
+
+        current = record["current"]
+        record.fetch("path", "").is_a?(String) && record.fetch("port", 0).is_a?(Integer) &&
+          (current.nil? || current.is_a?(String)) && record.fetch("ports", []).is_a?(Array)
+      end
+
+      def self.valid_environments?(environments)
+        environments.is_a?(Hash) && environments.each_value.all?(Hash)
+      end
+
+      def self.valid_deletion?(event)
+        return true if event.is_a?(String)
+        return false unless event.is_a?(Hash)
+
+        git, token = event.values_at("git", "token")
+        event["oid"].is_a?(String) && (git.nil? || valid_git_identity?(git)) &&
+          (token.nil? || token.is_a?(String))
+      end
+
+      def self.valid_git_identity?(identity)
+        identity.is_a?(Hash) && identity["pid"].is_a?(Integer) && identity["started"].is_a?(String)
       end
 
       def write(value)

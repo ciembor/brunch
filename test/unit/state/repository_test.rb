@@ -35,4 +35,40 @@ class StateRepositoryTest < Minitest::Test
       assert_equal data, repository.read
     end
   end
+
+  def test_malformed_state_is_rejected_without_overwrite
+    Dir.mktmpdir("brunch-state-test") do |root|
+      repository = Brunch::StateRepository.new(root)
+      record = { "path" => root, "port" => 3000, "current" => "main", "ports" => [],
+                 "environments" => { "main" => {} } }
+      malformed = [
+        {}, { "worktrees" => [] }, { "worktrees" => { "id" => nil } },
+        { "worktrees" => { "id" => record.merge("environments" => []) } },
+        { "worktrees" => { "id" => record.merge("environments" => { "main" => nil }) } },
+        { "worktrees" => { "id" => record.merge("path" => 1) } },
+        { "worktrees" => { "id" => record.merge("port" => "3000") } },
+        { "worktrees" => { "id" => record.merge("current" => []) } },
+        { "worktrees" => { "id" => record.merge("ports" => {}) } },
+        { "worktrees" => {}, "deleted_branches" => [] },
+        { "worktrees" => {}, "deleted_branches" => { "main" => 1 } },
+        { "worktrees" => {}, "deleted_branches" => { "main" => {} } },
+        { "worktrees" => {}, "deleted_branches" => { "main" => { "oid" => "oid", "git" => [] } } },
+        { "worktrees" => {}, "deleted_branches" => { "main" => { "oid" => "oid", "git" => { "pid" => "1" } } } },
+        { "worktrees" => {}, "deleted_branches" => { "main" => { "oid" => "oid", "git" => { "pid" => 1, "started" => 1 } } } },
+        { "worktrees" => {}, "deleted_branches" => { "main" => { "oid" => "oid", "token" => 1 } } }
+      ]
+      malformed.each do |value|
+        contents = JSON.generate(value)
+        File.write(repository.path, contents)
+        error = assert_raises(Brunch::CLI::ConfigurationError) { repository.read }
+        assert_includes error.message, "Invalid Brunch state"
+        assert_equal contents, File.read(repository.path)
+      end
+
+      valid = { "worktrees" => { "id" => record },
+                "deleted_branches" => { "main" => { "oid" => "oid", "git" => { "pid" => 1, "started" => "today" }, "token" => "token" } } }
+      File.write(repository.path, JSON.generate(valid))
+      assert_equal valid, repository.read
+    end
+  end
 end
