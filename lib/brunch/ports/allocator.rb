@@ -6,7 +6,14 @@ module Brunch
   module Ports
     # Assigns distinct available host ports and preserves Compose mapping identities.
     class Allocator
-      Reservation = Struct.new(:id, :data, :manager, :mappings, keyword_init: true)
+      Reservation = Struct.new(:id, :data, :manager, :mappings, :active_environment, keyword_init: true) do
+        def active?(record)
+          observed = active_environment
+          return observed unless observed.nil?
+
+          record.fetch("environments", {}).values.any? { |entry| entry["status"] != "stopped" }
+        end
+      end
       ReservationState = Struct.new(:record, :known, :reserved, :used, keyword_init: true)
 
       def worktree_port_for(search)
@@ -48,21 +55,19 @@ module Brunch
       end
 
       def assign_mapping(reservation, state, mapping)
-        host = self.class.reusable_host(state, mapping, reservation.manager) || select_host(reservation, state, mapping)
+        host = self.class.reusable_host(state, mapping, reservation) || select_host(reservation, state, mapping)
         state.used.add(host)
         mapping.merge("host" => host)
       end
 
-      def self.reusable_host(state, mapping, manager)
+      def self.reusable_host(state, mapping, reservation)
         known, reserved, used = state.to_h.fetch_values(:known, :reserved, :used)
         host = known_host(known, mapping)
         return if host.nil? || used.include?(host) || reserved.include?(host)
 
-        host if active_environment?(state.record) || manager.port_available?(host, protocol: mapping.fetch("protocol"),
-                                                                                   host_ip: mapping.fetch("host_ip"))
+        host if reservation.active?(state.record) || reservation.manager.port_available?(host, protocol: mapping.fetch("protocol"),
+                                                                                               host_ip: mapping.fetch("host_ip"))
       end
-
-      def self.active_environment?(record) = record.fetch("environments", {}).values.any? { |entry| entry["status"] != "stopped" }
 
       def self.known_host(known, mapping)
         known.find { |item| Brunch::Ports::ComposeMappings.key(item) == Brunch::Ports::ComposeMappings.key(mapping) }&.fetch("host")

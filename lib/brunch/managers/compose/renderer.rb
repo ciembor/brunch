@@ -10,10 +10,11 @@ module Brunch
       # Rendering passes three ordinary arguments; a wrapper would carry no behavior.
       # :reek:DataClump
       class Renderer
-        def initialize(state_repository, port_allocator, git_repository)
+        def initialize(state_repository, port_allocator, git_repository, manager_factory = Brunch::Managers)
           @state_repository = state_repository
           @port_allocator = port_allocator
           @git_repository = git_repository
+          @manager_factory = manager_factory
         end
 
         def render(path, entry, manager)
@@ -42,11 +43,26 @@ module Brunch
         end
 
         def assign_ports(path, manager, document)
-          mappings = Brunch::Ports::ComposeMappings.extract(document)
-          id = @git_repository.worktree_identity(path)
+          reservation = reservation_for(path, manager, document)
           @state_repository.with_state_lock do |data|
-            reservation = Brunch::Ports::Allocator::Reservation.new(id: id, data: data, manager: manager, mappings: mappings)
+            reservation.data = data
             @port_allocator.reserve_compose_ports(reservation)
+          end
+        end
+
+        def reservation_for(path, manager, document)
+          id = @git_repository.worktree_identity(path)
+          Brunch::Ports::Allocator::Reservation.new(id: id, manager: manager,
+                                                    mappings: Brunch::Ports::ComposeMappings.extract(document),
+                                                    active_environment: active_environment?(id))
+        end
+
+        def active_environment?(id)
+          record = @state_repository.read.fetch("worktrees", {})[id]
+          return false unless record
+
+          record.fetch("environments", {}).values.any? do |entry|
+            @manager_factory.build(entry.fetch("configuration")).status(entry) != "stopped"
           end
         end
 
@@ -64,7 +80,7 @@ module Brunch
           entry
         end
 
-        private :perform_render, :persist_render, :load_document, :assign_ports
+        private :perform_render, :persist_render, :load_document, :assign_ports, :reservation_for, :active_environment?
       end
     end
   end

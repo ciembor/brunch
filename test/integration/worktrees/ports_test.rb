@@ -31,6 +31,57 @@ class WorktreePortsTest < WorktreeContractSupport
     end
   end
 
+  def test_auto_ports_uses_observed_status_for_a_stale_running_environment
+    with_repo do |cli, root|
+      listener = TCPServer.new("127.0.0.1", 0)
+      occupied = listener.addr[1]
+      id = cli.send(:git_repository).worktree_identity(root)
+      mapping = { "service" => "web", "target" => 3000, "protocol" => "tcp", "host_ip" => "127.0.0.1",
+                  "published" => occupied, "host" => occupied }
+      record = { "path" => root, "port" => occupied, "ports" => [mapping], "current" => "main",
+                 "environments" => { "main" => { "ref" => "main", "status" => "running",
+                                                 "configuration" => { "manager" => "docker_compose" } } } }
+      repository = cli.send(:state_repository)
+      refute cli.send(:compose_renderer).send(:active_environment?, id)
+      repository.with_state_lock { |data| data.fetch("worktrees")[id] = record }
+      manager = ManagerDouble.new
+      manager.define_singleton_method(:render_compose) do |_entry|
+        ["services:\n  web:\n    ports:\n      - '127.0.0.1:#{occupied}:3000'\n", nil]
+      end
+      probe = Brunch::Managers::Base.new({})
+      manager.define_singleton_method(:port_available?) do |port, **options|
+        probe.port_available?(port, **options)
+      end
+      entry = { "compose_file" => "compose.yaml", "control" => File.join(root, "control"),
+                "project" => "project", "snapshot" => root, "port" => occupied, "ref" => "main" }
+      lock_available = nil
+      state_lock = File.join(File.dirname(repository.path), "lock")
+      manager.define_singleton_method(:status) do |_existing|
+        File.open(state_lock, "w") do |lock|
+          lock_available = lock.flock(File::LOCK_EX | File::LOCK_NB)
+          lock.flock(File::LOCK_UN) if lock_available
+        end
+        status_result
+      end
+
+      Brunch::Managers.stub(:build, manager) do
+        manager.status_result = "stopped"
+        rendered = cli.send(:compose_renderer).render(root, entry, manager)
+        refute_equal occupied, rendered.fetch("ports").first.fetch("host")
+        assert lock_available
+
+        repository.with_state_lock do |data|
+          data.fetch("worktrees").fetch(id).update("port" => occupied, "ports" => [mapping])
+        end
+        manager.status_result = "running"
+        rendered = cli.send(:compose_renderer).render(root, entry, manager)
+        assert_equal occupied, rendered.fetch("ports").first.fetch("host")
+      end
+    ensure
+      listener&.close
+    end
+  end
+
   def test_auto_ports_render_a_private_compose_file_and_persist_assignments
     with_repo do |cli, root|
       File.write(File.join(root, "compose.yaml"), "services: {}\n")

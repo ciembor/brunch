@@ -122,7 +122,7 @@ module Brunch
     end
 
     def compose_renderer
-      @compose_renderer ||= Brunch::Managers::Compose::Renderer.new(state_repository, port_allocator, git_repository)
+      @compose_renderer ||= Brunch::Managers::Compose::Renderer.new(state_repository, port_allocator, git_repository, @manager_factory)
     end
 
     def branch_reconciler
