@@ -52,6 +52,15 @@ class WorktreeConcurrencyTest < Minitest::Test
         end
       end
       Brunch::Managers::Command.prepend(hook)
+    elsif stage == "stopped"
+      hook = Module.new do
+        define_method(:stop) do |entry|
+          result = super(entry)
+          barrier.call
+          result
+        end
+      end
+      Brunch::Managers::LocalProcess.prepend(hook)
     elsif stage == "before_lock"
       hook = Module.new do
         define_method(:with_worktree_lock) do |id, &block|
@@ -63,7 +72,11 @@ class WorktreeConcurrencyTest < Minitest::Test
     end
     Dir.chdir(root) do
       cli = Brunch::CLI.new
-      operation == "remove" ? cli.send(:environment_lifecycle).remove( root) : cli.send(:environment_lifecycle).activate( root)
+      case operation
+      when "remove" then cli.send(:environment_lifecycle).remove(root)
+      when "stop" then cli.send(:environment_lifecycle).stop(root)
+      else cli.send(:environment_lifecycle).activate(root)
+      end
     end
   RUBY
 
@@ -135,6 +148,31 @@ class WorktreeConcurrencyTest < Minitest::Test
           entry = record.fetch("environments", {}).values.first if record
           Brunch::Managers::LocalProcess.new(entry.fetch("configuration")).stop(entry) if entry
         end
+      end
+    end
+  end
+
+  def test_sigkill_after_manager_stop_can_be_recovered
+    with_repo(manager: "local_process", command: "printf x >> starts; exec sleep 30") do |root|
+      assert_equal 0, run_brunch(root, "activate")
+      original = current_entry(root)
+      child = spawn_child(root, "stop", "stopped")
+      begin
+        wait_for_barrier(child)
+        assert_equal "running", current_entry(root).fetch("status")
+        assert_equal "stopped", Brunch::Managers::LocalProcess.new(original.fetch("configuration")).status(original)
+        Process.kill("KILL", child.fetch(:pid))
+        assert_child_killed(child)
+
+        assert_equal 0, run_brunch(root, "activate")
+        recovered = current_entry(root)
+        refute_equal original.fetch("pid"), recovered.fetch("pid")
+        assert_equal "running", recovered.fetch("status")
+        assert_equal 2, File.read(File.join(root, "starts")).size
+      ensure
+        finish_child(child)
+        entry = current_entry(root)
+        Brunch::Managers::LocalProcess.new(entry.fetch("configuration")).stop(entry)
       end
     end
   end
