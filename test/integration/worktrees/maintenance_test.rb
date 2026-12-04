@@ -3,6 +3,31 @@
 require_relative "../../support/worktree_contract_support"
 
 class WorktreeMaintenanceTest < WorktreeContractSupport
+  def test_stop_runs_manager_outside_global_state_lock
+    with_repo do |cli, root|
+      manager = ManagerDouble.new
+      Brunch::Managers.stub(:build, manager) do
+        cli.send(:environment_lifecycle).activate(root)
+        repository = cli.send(:state_repository)
+        state_lock = File.join(File.dirname(repository.path), "lock")
+        lock_available = nil
+        original_stop = manager.method(:stop)
+        manager.define_singleton_method(:stop) do |entry|
+          File.open(state_lock, "w") do |lock|
+            lock_available = lock.flock(File::LOCK_EX | File::LOCK_NB)
+            lock.flock(File::LOCK_UN) if lock_available
+          end
+          original_stop.call(entry)
+        end
+
+        cli.send(:environment_lifecycle).stop(root)
+        assert lock_available
+        _record, entry = repository.current_worktree_entry(cli.send(:git_repository).worktree_identity(root))
+        assert_equal "stopped", entry.fetch("status")
+      end
+    end
+  end
+
   def test_switch_stop_reset_stop_remove_and_move_failures_preserve_state
     with_repo do |cli, root|
       manager = ManagerDouble.new

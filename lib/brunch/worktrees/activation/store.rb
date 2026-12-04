@@ -10,12 +10,10 @@ module Brunch
           @port_allocator = port_allocator
         end
 
+        # :reek:FeatureEnvy
         def state(activation)
-          id, ref = activation.to_h.fetch_values(:id, :ref)
-          with_state_lock do |data|
-            record = data.fetch("worktrees", {})[id]
-            [record&.fetch("environments", {})&.[](ref), record&.[]("current")]
-          end
+          record = @state_repository.read.fetch("worktrees", {})[activation.id]
+          [record&.fetch("environments", {})&.[](activation.ref), record&.[]("current")]
         end
 
         def reserve(activation)
@@ -54,8 +52,6 @@ module Brunch
         private
 
         def with_state_lock(&) = @state_repository.with_state_lock(&)
-
-        def read = @state_repository.read
       end
     end
   end

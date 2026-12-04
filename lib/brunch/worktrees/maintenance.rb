@@ -18,22 +18,27 @@ module Brunch
 
       def stop(path)
         id = @git_repository.worktree_identity(path)
-        @state_repository.with_worktree_lock(id) { @state_repository.with_state_lock { |data| stop_current(data, id) } }
+        @state_repository.with_worktree_lock(id) { stop_current(id) }
       end
 
-      def stop_current(data, id)
-        _record, entry = @state_repository.current_worktree_entry(id, data)
+      def stop_current(id)
+        _record, entry = @state_repository.current_worktree_entry(id)
         raise Brunch::Runtime::Errors::OperationError, "No Brunch environment in this worktree." unless entry
 
         stop_entry!(entry)
+        record_stopped(id, entry)
+        @reporter.notice("Stopped #{entry.fetch('project')}.")
+      end
+
+      def record_stopped(id, entry)
+        @state_repository.with_state_lock do |data|
+          data.fetch("worktrees").fetch(id).fetch("environments").fetch(entry.fetch("ref"))["status"] = "stopped"
+        end
       end
 
       def stop_entry!(entry)
         project = entry.fetch("project")
         raise Brunch::Runtime::Errors::OperationError, "Could not stop #{project}." unless @manager_factory.build(entry.fetch("configuration")).stop(entry)
-
-        entry["status"] = "stopped"
-        @reporter.notice("Stopped #{project}.")
       end
 
       def remove(path)
@@ -131,7 +136,7 @@ module Brunch
         end
       end
 
-      private :stop_current, :stop_entry!, :remove_locked, :remove_record, :remove_environment,
+      private :stop_current, :record_stopped, :stop_entry!, :remove_locked, :remove_record, :remove_environment,
               :move_known, :move_locked, :stop_for_move, :reconcile_worktree
     end
   end

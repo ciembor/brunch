@@ -20,7 +20,7 @@ class WorktreeConcurrencyTest < Minitest::Test
         define_method(:with_state_lock) do |&block|
           result = super(&block)
           unless @test_paused
-            records = read.fetch("worktrees", {}).values
+            records = @state_repository.read.fetch("worktrees", {}).values
             ready = if stage == "port"
                       records.any? { |record| record["port"] && record.fetch("environments").empty? }
                     else
