@@ -52,6 +52,16 @@ class WorktreeConcurrencyTest < Minitest::Test
         end
       end
       Brunch::Managers::Command.prepend(hook)
+    elsif stage == "removed_checkpoint"
+      hook = Module.new do
+        define_method(:remove_environment) do |id, ref, entry|
+          result = super(id, ref, entry)
+          barrier.call unless @test_paused
+          @test_paused = true
+          result
+        end
+      end
+      Brunch::Worktrees::Maintenance.prepend(hook)
     elsif stage == "stopped"
       hook = Module.new do
         define_method(:stop) do |entry|
@@ -224,6 +234,28 @@ class WorktreeConcurrencyTest < Minitest::Test
       Dir.chdir(root) { cli.send(:environment_lifecycle).remove(root) }
       assert_empty state(root).fetch("worktrees")
       assert_equal %w[main feature], File.readlines(File.join(root, "removed"), chomp: true)
+    end
+  end
+
+  def test_sigkill_after_first_removal_checkpoint_skips_completed_environment
+    remove = "printf '%s\\n' \"$BRUNCH_REF\" >> removed"
+    with_repo(remove: remove) do |root|
+      assert_equal 0, run_brunch(root, "activate")
+      assert system("git", "-C", root, "switch", "--quiet", "-c", "feature")
+      assert_equal 0, run_brunch(root, "activate")
+      child = spawn_child(root, "remove", "removed_checkpoint")
+      begin
+        wait_for_barrier(child)
+        assert_equal ["feature"], state(root).fetch("worktrees").values.first.fetch("environments").keys
+        Process.kill("KILL", child.fetch(:pid))
+        assert_child_killed(child)
+
+        Dir.chdir(root) { Brunch::CLI.new.send(:environment_lifecycle).remove(root) }
+        assert_empty state(root).fetch("worktrees")
+        assert_equal %w[main feature], File.readlines(File.join(root, "removed"), chomp: true)
+      ensure
+        finish_child(child)
+      end
     end
   end
 
