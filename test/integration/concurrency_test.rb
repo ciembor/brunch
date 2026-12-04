@@ -124,11 +124,11 @@ class WorktreeConcurrencyTest < Minitest::Test
           assert_equal "running", recovered.fetch("status")
           assert_equal interrupted.fetch("worktrees").values.first.fetch("port"), recovered.fetch("port")
           if first_pid
-            refute_equal first_pid, recovered.fetch("pid")
+            assert_equal first_pid, recovered.fetch("pid")
             old_entry = interrupted.fetch("worktrees").values.first.fetch("environments").values.first
-            assert_equal "stopped", Brunch::Managers::LocalProcess.new(recovered.fetch("configuration")).status(old_entry)
+            assert_equal "running", Brunch::Managers::LocalProcess.new(recovered.fetch("configuration")).status(old_entry)
           end
-          assert_equal 2, File.read(File.join(root, "starts")).size if stage == "launched"
+          assert_equal 1, File.read(File.join(root, "starts")).size if stage == "launched"
         ensure
           finish_child(child)
           record = state(root).fetch("worktrees", {}).values.first

@@ -146,4 +146,42 @@ class WorktreeActivationTest < WorktreeContractSupport
       end
     end
   end
+
+  def test_unknown_or_unavailable_status_does_not_restart_an_existing_environment
+    with_repo do |cli, root|
+      manager = ManagerDouble.new
+      Brunch::Managers.stub(:build, manager) do
+        cli.send(:environment_lifecycle).activate(root)
+        starts = manager.events.count { |event| event == [:start, "main"] }
+
+        manager.status_result = "unknown"
+        assert_equal 0, cli.start(["activate"])
+        assert_equal starts, manager.events.count([:start, "main"])
+
+        manager.status_result = "unavailable"
+        _output, error = capture_io { assert_equal 1, cli.start(["activate"]) }
+        assert_includes error, "manager status is unavailable"
+        assert_equal starts, manager.events.count([:start, "main"])
+      end
+    end
+  end
+
+  def test_interrupted_running_checkpoint_is_recovered_without_restart
+    with_repo do |cli, root|
+      manager = ManagerDouble.new
+      Brunch::Managers.stub(:build, manager) do
+        cli.send(:environment_lifecycle).activate(root)
+        cli.send(:state_repository).with_state_lock do |data|
+          data.fetch("worktrees").values.first.fetch("environments").fetch("main")["status"] = "starting"
+        end
+        starts = manager.events.count { |event| event == [:start, "main"] }
+
+        assert_equal 0, cli.start(["activate"])
+        starts_after = manager.events.count { |event| event == [:start, "main"] }
+        assert_equal starts, starts_after
+        entry = cli.send(:state).fetch("worktrees").values.first.fetch("environments").fetch("main")
+        assert_equal "running", entry.fetch("status")
+      end
+    end
+  end
 end

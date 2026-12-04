@@ -56,8 +56,9 @@ module Brunch
         return false unless existing
 
         snapshot, status, config = existing.values_at("snapshot", "status", "configuration")
-        !force && snapshot == path && status == "running" &&
-          current_ref == ref && @manager_factory.build(config).status(existing) != "stopped"
+        return false if force || snapshot != path || status != "running" || current_ref != ref
+
+        %w[running unknown].include?(@manager_factory.build(config).status(existing))
       end
 
       attr_reader :activation_store, :activation_flow

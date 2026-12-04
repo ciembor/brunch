@@ -23,6 +23,27 @@ module Brunch
         end
 
         def resume_existing(activation)
+          existing = activation.existing
+          return false unless existing && existing["snapshot"] == activation.path
+
+          status = @manager_factory.build(existing.fetch("configuration")).status(existing)
+          resume_observed(activation, status)
+        end
+
+        def resume_observed(activation, status)
+          return resume_stopped(activation) if status == "stopped" ||
+                                               (status == "unknown" && activation.existing["status"] == "stopped")
+
+          unless status == "running"
+            raise Brunch::Runtime::Errors::OperationError,
+                  "Cannot safely activate #{activation.ref}: manager status is #{status}."
+          end
+
+          @store.record_current(activation)
+          completed_resume(activation)
+        end
+
+        def resume_stopped(activation)
           return false unless activation.resumable?
 
           @store.record_current(activation)

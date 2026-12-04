@@ -21,7 +21,7 @@ class WorktreeContractSupport < Minitest::Test
       @resume_result = true
       @reset_result = true
       @remove_result = true
-      @status_result = "unknown"
+      @status_result = "stopped"
     end
 
     def available? = available
@@ -36,16 +36,19 @@ class WorktreeContractSupport < Minitest::Test
 
     def start(entry)
       events << [:start, entry.fetch("ref")]
+      @status_result = "running" if start_result
       start_result
     end
 
     def stop(entry)
       events << [:stop, entry.fetch("ref")]
+      @status_result = "stopped" if stop_result
       stop_result
     end
 
     def resume(entry)
       events << [:resume, entry.fetch("ref")]
+      @status_result = "running" if resume_result
       resume_result
     end
 
