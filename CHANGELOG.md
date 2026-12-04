@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Handle `brunch --version` outside Git repositories and return a failure code
+  when manager logs or a system operation fails.
+- Reject invalid configuration roots and malformed saved state without replacing
+  the state file.
+- Avoid duplicate starts when a manager cannot establish status, and recover a
+  running process after an interrupted activation checkpoint.
+- Release the global state lock while stopping a manager; avoid writes for
+  activation state reads.
+- Stream the last 100 local-process log lines and strengthen atomic state writes
+  against concurrent writers and interrupted power loss.
+
 ## 1.2.1 - 2026-12-04
 
 - Fail activation when a manager cannot prepare its environment, leaving state

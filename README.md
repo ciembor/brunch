@@ -352,6 +352,13 @@ commands:
 
 These power the corresponding Brunch operations.
 
+Manager status has four meanings: `running` confirms a live environment,
+`stopped` confirms it is stopped, `unknown` means the manager cannot verify it,
+and `unavailable` means the manager cannot be used. The custom command manager
+reports `unknown` unless a `status` command is configured. For a saved running
+environment with unknown status, another activation leaves it alone rather than
+starting a possible duplicate. A saved stopped environment may be resumed.
+
 ## Worktree lifecycle
 
 A branch checkout stops the previous environment in that worktree and starts the new one on the same host port.
@@ -364,9 +371,22 @@ If cleanup fails partway through multiple branch environments, Brunch records
 each successful removal. Running cleanup again processes only those still
 present in state.
 
+Brunch writes activation checkpoints to `.git/brunch/state.json`. After an
+interrupted start, the next activation checks the manager: a confirmed running
+environment is recorded as running without starting it again. A confirmed
+stopped environment can be retried. If status cannot be established, Brunch
+avoids starting a second copy automatically. An invalid state file is rejected
+and left intact for inspection.
+
 If a custom `remove` command depends on project files, those files must be committed because cleanup after worktree removal uses the last committed state.
 
 `brunch cleanup` removes environments belonging to worktrees that no longer exist.
+
+Port assignments stay associated with a worktree and are checked against other
+Brunch reservations and visible listeners when first allocated. An unrelated
+process can still claim a port between that check and manager startup; Brunch's
+file locks cannot prevent that external race. In that case, stop the conflicting
+process and retry activation.
 
 With `git-hooks-ext` 0.6.0+, deleting a local branch queues its Brunch
 environments for removal. A detached worker waits for the Git process that
@@ -440,6 +460,8 @@ brunch logs --follow
 ```
 
 Show environment logs.
+For a local process, the default command prints the last 100 lines without
+loading the whole log into memory.
 
 ```bash
 brunch run -- bin/rails console
@@ -476,6 +498,10 @@ activation and maintenance, while `BranchReconciler` handles branch events.
 manager-specific configuration validation. Operations acquire locks in this order:
 branch, worktree, then state. Never acquire an earlier lock while holding a
 later one.
+The state lock protects short read-modify-write transactions; manager stop
+commands run while holding the relevant worktree lock, outside the global state
+lock. State writes use a unique temporary file, synchronize its contents, rename
+it atomically, and synchronize the containing directory where supported.
 
 ```bash
 bundle install
