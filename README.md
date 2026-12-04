@@ -358,6 +358,9 @@ and `unavailable` means the manager cannot be used. The custom command manager
 reports `unknown` unless a `status` command is configured. For a saved running
 environment with unknown status, another activation leaves it alone rather than
 starting a possible duplicate. A saved stopped environment may be resumed.
+Compose reports `unknown` if its container status query fails; a successful
+`start` means the manager accepted the start command, while `resume` also checks
+that the container stays running briefly.
 
 ## Worktree lifecycle
 
@@ -370,6 +373,8 @@ Removing a worktree removes its Brunch environments. Brunch keeps the informatio
 If cleanup fails partway through multiple branch environments, Brunch records
 each successful removal. Running cleanup again processes only those still
 present in state.
+Moving a worktree also records each environment after a successful stop, so a
+retry skips environments already stopped before a later stop failed.
 
 Brunch writes activation checkpoints to `.git/brunch/state.json`. After an
 interrupted start, the next activation checks the manager: a confirmed running
@@ -387,8 +392,8 @@ Brunch reservations and visible listeners when first allocated. For a worktree
 without an active environment, Brunch also checks a saved Compose port before
 reusing it and selects another port if an unrelated process has claimed it.
 Saved ports of active environments stay reserved to avoid changing their
-published addresses during activation. An unrelated
-process can still claim a port between that check and manager startup; Brunch's
+published addresses during activation. An unrelated process can still claim a
+port between that check and manager startup; Brunch's
 file locks cannot prevent that external race. In that case, stop the conflicting
 process and retry activation.
 
