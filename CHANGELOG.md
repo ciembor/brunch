@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.1 - 2026-12-04
+
+- Fail activation when a manager cannot prepare its environment, leaving state
+  available for a later retry.
+- Reorganize worktree, branch, manager, port, Git, state, runtime, and CLI code
+  into feature-based namespaces while preserving the existing Ruby constants.
+- Split the worktree contract suite into focused tests and strengthen the
+  configuration, state, Git, and quality checks.
+
 ## 1.2.0 - 2026-12-03
 
 - Preserve managed files and state when a manager cannot stop or remove an
