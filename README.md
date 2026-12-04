@@ -467,11 +467,13 @@ Brunch will not reinterpret an existing non-empty branch-only state as worktree 
 
 ## Development
 
-`CLI` handles command dispatch and output. `Configuration`, `GitRepository`,
-`StateRepository`, and `PortAllocator` are injected through its constructor;
-`EnvironmentLifecycle` and `BranchReconciler` contain the worktree operations.
-`Managers.build` remains the manager factory because each manager already has
-the same construction contract. Operations acquire locks in this order:
+`CLI` composes the application and handles exit codes. `CommandRouter` dispatches
+worktree commands, `Doctor` returns diagnostics, and `Reporter` writes lifecycle
+messages. `Configuration`, `GitRepository`, `StateRepository`, and `PortAllocator`
+can be injected through the CLI constructor. `EnvironmentLifecycle` coordinates
+activation and maintenance, while `BranchReconciler` handles branch events.
+`Managers::MANAGER_TYPES` is the shared registry for construction and
+manager-specific configuration validation. Operations acquire locks in this order:
 branch, worktree, then state. Never acquire an earlier lock while holding a
 later one.
 
@@ -496,6 +498,7 @@ BRUNCH_INTEGRATION_MANAGER=podman_compose bundle exec rake test
 
 Without `BRUNCH_INTEGRATION_MANAGER`, container integration tests are skipped by the local quality check.
 
-The pre-commit hook runs RuboCop with automatic corrections, Reek, and the full test suite. SimpleCov requires 100% line and branch coverage for `lib/**/*.rb`.
-
-If RuboCop modifies a file, review and stage the changes before committing.
+The pre-commit hook runs `bundle exec rake quality` without editing files. That
+checks RuboCop, Reek, and the full standard test suite. SimpleCov requires 100%
+line and branch coverage for `lib/**/*.rb`. RuboCop complexity limits apply to
+production code; scenario tests remain subject to its style and lint checks.

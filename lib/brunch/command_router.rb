@@ -49,6 +49,8 @@ module Brunch
 
     public
 
+    # Keep the complete CLI grammar in one pattern-matching expression.
+    # rubocop:disable-next Metrics/AbcSize, Metrics/CyclomaticComplexity, Metrics/MethodLength, Metrics/PerceivedComplexity
     def dispatch(arguments)
       case arguments
       in ["worktree-event", "worktree-created", path, *_]

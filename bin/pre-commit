@@ -15,10 +15,4 @@ else
   bundle_command=(bundle)
 fi
 
-"${bundle_command[@]}" exec rubocop --autocorrect-all
 "${bundle_command[@]}" exec rake quality
-
-if ! git diff --quiet -- . ':!coverage'; then
-  echo "RuboCop corrected files. Review and stage them, then commit again." >&2
-  exit 1
-fi

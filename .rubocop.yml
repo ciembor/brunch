@@ -26,6 +26,34 @@ Style/FrozenStringLiteralComment:
 Metrics:
   Enabled: false
 
+Metrics/MethodLength:
+  Enabled: true
+  Max: 20
+  Exclude:
+    - test/**/*
+  CountAsOne:
+    - array
+    - hash
+    - heredoc
+
+Metrics/CyclomaticComplexity:
+  Enabled: true
+  Max: 8
+  Exclude:
+    - test/**/*
+
+Metrics/PerceivedComplexity:
+  Enabled: true
+  Max: 10
+  Exclude:
+    - test/**/*
+
+Metrics/AbcSize:
+  Enabled: true
+  Max: 25
+  Exclude:
+    - test/**/*
+
 Layout/LineLength:
   Max: 160
 
