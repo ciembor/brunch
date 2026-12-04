@@ -1,17 +1,23 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 - 2026-12-04
 
 - Handle `brunch --version` outside Git repositories and return a failure code
   when manager logs or a system operation fails.
-- Reject invalid configuration roots and malformed saved state without replacing
-  the state file.
-- Avoid duplicate starts when a manager cannot establish status, and recover a
-  running process after an interrupted activation checkpoint.
-- Release the global state lock while stopping a manager; avoid writes for
-  activation state reads.
+- Reject invalid configuration roots and malformed or incomplete saved state
+  without replacing the state file.
+- Treat uncertain manager status conservatively, avoiding duplicate starts and
+  distinguishing observed status from saved status.
+- Recover activation, stop, restart, removal, and worktree move after interrupted
+  operations; checkpoint completed changes so retries do not repeat them.
+- Release the global state lock during manager operations and port availability
+  checks; reconcile concurrent reservations before saving them.
+- Recheck saved ports against external listeners while preserving ports owned by
+  running environments.
 - Stream the last 100 local-process log lines and strengthen atomic state writes
   against concurrent writers and interrupted power loss.
+- Introduce state objects for environment transitions and worktree records, and
+  document lifecycle, concurrency, and port allocation guarantees.
 
 ## 1.2.1 - 2026-12-04
 
