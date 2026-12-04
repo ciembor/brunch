@@ -51,10 +51,7 @@ module Brunch
       end
 
       def self.remove_record_entry(record, ref)
-        environments = record.fetch("environments")
-        environments.delete(ref)
-        record["current"] = nil if record["current"] == ref
-        environments.empty?
+        Brunch::State::WorktreeRecord.new(record).remove_environment!(ref)
       end
 
       private

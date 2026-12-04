@@ -34,18 +34,20 @@ module Brunch
 
         def record_running(activation)
           id, ref, entry = activation.to_h.fetch_values(:id, :ref, :entry)
-          with_state_lock { |data| data.fetch("worktrees").fetch(id).fetch("environments")[ref] = entry.merge("status" => "running") }
+          with_state_lock do |data|
+            Brunch::State::WorktreeRecord.new(data.fetch("worktrees").fetch(id)).environment(ref).mark_running!(entry)
+          end
         end
 
         def record_current(activation)
           id, ref = activation.to_h.fetch_values(:id, :ref)
-          with_state_lock { |data| data.fetch("worktrees").fetch(id)["current"] = ref }
+          with_state_lock { |data| Brunch::State::WorktreeRecord.new(data.fetch("worktrees").fetch(id)).mark_current!(ref) }
         end
 
         def record_previous_stopped(activation)
           previous, id = activation.to_h.fetch_values(:previous, :id)
           with_state_lock do |data|
-            data.fetch("worktrees").fetch(id).fetch("environments").fetch(previous.fetch("ref"))["status"] = "stopped"
+            Brunch::State::WorktreeRecord.new(data.fetch("worktrees").fetch(id)).environment(previous.fetch("ref")).mark_stopped!
           end
         end
 

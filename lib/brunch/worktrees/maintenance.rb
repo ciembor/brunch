@@ -32,7 +32,7 @@ module Brunch
 
       def record_stopped(id, entry)
         @state_repository.with_state_lock do |data|
-          data.fetch("worktrees").fetch(id).fetch("environments").fetch(entry.fetch("ref"))["status"] = "stopped"
+          Brunch::State::WorktreeRecord.new(data.fetch("worktrees").fetch(id)).environment(entry.fetch("ref")).mark_stopped!
         end
       end
 
@@ -68,7 +68,9 @@ module Brunch
                 "Could not remove environment #{ref}."
         end
 
-        @state_repository.with_state_lock { |locked| locked.fetch("worktrees").fetch(id).fetch("environments").delete(ref) }
+        @state_repository.with_state_lock do |locked|
+          Brunch::State::WorktreeRecord.new(locked.fetch("worktrees").fetch(id)).remove_environment!(ref)
+        end
       end
 
       def move(old_path, new_path)

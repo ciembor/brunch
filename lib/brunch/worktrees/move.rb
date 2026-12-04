@@ -11,7 +11,7 @@ module Brunch
       end
 
       def update_entry(entry)
-        entry.update("snapshot" => path, "status" => "stopped")
+        Brunch::State::Environment.new(entry).relocate!(path)
       end
     end
   end
