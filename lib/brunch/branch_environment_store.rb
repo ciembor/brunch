@@ -69,7 +69,7 @@ module Brunch
     end
 
     def remove_locked(branch)
-      branch => { ref: }
+      ref = branch.to_h.fetch(:ref)
       entry = branch_entry(branch)
       return unless entry
 
@@ -87,13 +87,13 @@ module Brunch
     end
 
     def branch_entry(branch)
-      branch => { id:, ref: }
+      id, ref = branch.to_h.fetch_values(:id, :ref)
       record = state.fetch("worktrees", {})[id]
       record && record.fetch("environments", {})[ref]
     end
 
     def remove_record_branch(data, branch)
-      branch => { id:, ref: }
+      id, ref = branch.to_h.fetch_values(:id, :ref)
       worktrees = data.fetch("worktrees")
       record = worktrees.fetch(id)
       worktrees.delete(id) if self.class.remove_record_entry(record, ref)

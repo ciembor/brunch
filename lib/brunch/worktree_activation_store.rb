@@ -4,7 +4,7 @@ module Brunch
   # Owns the mutable state for one worktree during activation.
   class WorktreeActivationRecord
     def self.reserve_from(data, activation)
-      activation => { id:, path: }
+      id, path = activation.to_h.fetch_values(:id, :path)
       record = (data["worktrees"] ||= {})[id] ||= { "path" => path, "environments" => {} }
       new(record, data, activation)
     end
@@ -30,13 +30,13 @@ module Brunch
     end
 
     def port_for(port_allocator)
-      @activation => { id:, manager:, config: }
+      id, manager, config = @activation.to_h.fetch_values(:id, :manager, :config)
       search = PortAllocator::Search.new(id: id, data: @data, manager: manager, base: config.fetch("preferred_port"))
       @record["port"] ||= port_allocator.worktree_port_for(search)
     end
 
     def mark_starting
-      @activation => { ref:, entry: }
+      ref, entry = @activation.to_h.fetch_values(:ref, :entry)
       @record.fetch("environments")[ref] = entry
       @record["current"] = ref
     end
@@ -50,7 +50,7 @@ module Brunch
     end
 
     def state(activation)
-      activation => { id:, ref: }
+      id, ref = activation.to_h.fetch_values(:id, :ref)
       with_state_lock do |data|
         record = data.fetch("worktrees", {})[id]
         [record&.fetch("environments", {})&.[](ref), record&.[]("current")]
@@ -74,17 +74,17 @@ module Brunch
     end
 
     def record_running(activation)
-      activation => { id:, ref:, entry: }
+      id, ref, entry = activation.to_h.fetch_values(:id, :ref, :entry)
       with_state_lock { |data| data.fetch("worktrees").fetch(id).fetch("environments")[ref] = entry.merge("status" => "running") }
     end
 
     def record_current(activation)
-      activation => { id:, ref: }
+      id, ref = activation.to_h.fetch_values(:id, :ref)
       with_state_lock { |data| data.fetch("worktrees").fetch(id)["current"] = ref }
     end
 
     def record_previous_stopped(activation)
-      activation => { previous:, id: }
+      previous, id = activation.to_h.fetch_values(:previous, :id)
       with_state_lock do |data|
         data.fetch("worktrees").fetch(id).fetch("environments").fetch(previous.fetch("ref"))["status"] = "stopped"
       end

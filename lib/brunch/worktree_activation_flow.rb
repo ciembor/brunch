@@ -33,13 +33,13 @@ module Brunch
     private
 
     def resume_manager(activation)
-      activation => { existing:, id:, ref: }
+      existing, id, ref = activation.to_h.fetch_values(:existing, :id, :ref)
       manager = @manager_factory.build(existing.fetch("configuration"))
       manager.resume(existing) { |started| @store.checkpoint(id, ref, started) }
     end
 
     def completed_resume(activation)
-      activation => { existing:, ref:, path: }
+      existing, ref, path = activation.to_h.fetch_values(:existing, :ref, :path)
       activation.entry = existing
       @store.record_running(activation)
       @reporter.notice("Resumed #{ref} in #{path} at http://127.0.0.1:#{existing.fetch('port')}")
@@ -47,7 +47,7 @@ module Brunch
     end
 
     def reset_existing(activation)
-      activation => { existing:, path: }
+      existing, path = activation.to_h.fetch_values(:existing, :path)
       return unless existing
 
       manager = @manager_factory.build(existing.fetch("configuration"))
@@ -60,14 +60,14 @@ module Brunch
     end
 
     def prepare_manager(activation, entry)
-      activation => { config:, manager:, path: }
+      config, manager, path = activation.to_h.fetch_values(:config, :manager, :path)
       auto_ports = config.fetch("ports") == "auto"
       prepare_environment!(activation, entry)
       auto_ports ? @renderer.render(path, entry, manager) : entry
     end
 
     def prepare_environment!(activation, entry)
-      activation => { config:, manager:, path: }
+      config, manager, path = activation.to_h.fetch_values(:config, :manager, :path)
       auto_ports = config.fetch("ports") == "auto"
       return if manager.prepare_environment(entry, auto_ports: auto_ports)
 
@@ -75,7 +75,7 @@ module Brunch
     end
 
     def build_entry(activation)
-      activation => { path:, ref:, head:, port:, config: }
+      path, ref, head, port, config = activation.to_h.fetch_values(:path, :ref, :head, :port, :config)
       project = activation.project
       control = control_for(activation, project)
       @git_repository.archive_ref(head, control)
@@ -85,7 +85,7 @@ module Brunch
     end
 
     def control_for(activation, project)
-      activation => { existing: }
+      existing = activation.to_h.fetch(:existing)
       existing&.fetch("control") || File.join(@state_root, "controls", project)
     end
 
@@ -97,7 +97,7 @@ module Brunch
     end
 
     def start_manager(activation)
-      activation => { id:, ref:, path:, manager:, entry: }
+      id, ref, path, manager, entry = activation.to_h.fetch_values(:id, :ref, :path, :manager, :entry)
       raise Errors::OperationError, "Could not create environment for #{path}." unless manager.create(entry)
       return if manager.start(entry) { |started| @store.checkpoint(id, ref, started) }
 

@@ -68,14 +68,14 @@ module Brunch
     end
 
     def stop_present_process(identity)
-      identity => { process: }
+      process = identity.to_h.fetch(:process)
       return true if process.fetch(:state).start_with?("Z")
 
       stop_verified(identity)
     end
 
     def stop_verified(identity)
-      identity => { pid: }
+      pid = identity.to_h.fetch(:pid)
       return false unless @entry["process_started"].is_a?(String)
       return !self.class.group_running?(pid) unless same_identity?(identity)
 
@@ -84,7 +84,7 @@ module Brunch
     end
 
     def same_identity?(identity)
-      identity => { pid:, process: }
+      pid, process = identity.to_h.fetch_values(:pid, :process)
       started, group = process.values_at(:started, :group)
       started == @entry.fetch("process_started") && group == pid
     end

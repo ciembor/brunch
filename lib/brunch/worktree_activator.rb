@@ -51,7 +51,7 @@ module Brunch
     end
 
     def already_running?(activation)
-      activation => { existing:, force:, path:, current_ref:, ref: }
+      existing, force, path, current_ref, ref = activation.to_h.fetch_values(:existing, :force, :path, :current_ref, :ref)
       return false unless existing
 
       snapshot, status, config = existing.values_at("snapshot", "status", "configuration")
@@ -70,7 +70,7 @@ module Brunch
     end
 
     def stop_previous(activation)
-      activation => { previous:, path: }
+      previous, path = activation.to_h.fetch_values(:previous, :path)
       manager = @manager_factory.build(previous.fetch("configuration"))
       raise Errors::OperationError, "Could not stop previous environment for #{path}." unless manager.stop(previous)
 
