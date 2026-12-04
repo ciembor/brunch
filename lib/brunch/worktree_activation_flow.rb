@@ -62,8 +62,16 @@ module Brunch
     def prepare_manager(activation, entry)
       activation => { config:, manager:, path: }
       auto_ports = config.fetch("ports") == "auto"
-      manager.prepare_environment(entry, auto_ports: auto_ports)
+      prepare_environment!(activation, entry)
       auto_ports ? @renderer.render(path, entry, manager) : entry
+    end
+
+    def prepare_environment!(activation, entry)
+      activation => { config:, manager:, path: }
+      auto_ports = config.fetch("ports") == "auto"
+      return if manager.prepare_environment(entry, auto_ports: auto_ports)
+
+      raise Errors::OperationError, "Could not prepare environment for #{path}."
     end
 
     def build_entry(activation)

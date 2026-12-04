@@ -7,13 +7,14 @@ require_relative "../lib/brunch"
 
 class WorktreeContractTest < Minitest::Test
   class ManagerDouble
-    attr_accessor :available, :create_result, :start_result, :stop_result, :resume_result, :reset_result, :remove_result,
+    attr_accessor :available, :prepare_result, :create_result, :start_result, :stop_result, :resume_result, :reset_result, :remove_result,
                   :status_result
     attr_reader :events
 
     def initialize
       @events = []
       @available = true
+      @prepare_result = true
       @create_result = true
       @start_result = true
       @stop_result = true
@@ -24,7 +25,7 @@ class WorktreeContractTest < Minitest::Test
     end
 
     def available? = available
-    def prepare_environment(_entry, **_options) = true
+    def prepare_environment(_entry, **_options) = prepare_result
     def status(_entry) = status_result
     def port_available?(_port, **_options) = true
 
@@ -513,6 +514,24 @@ class WorktreeContractTest < Minitest::Test
         _record, entry = cli.send(:command_router).send(:current_worktree_entry, cli.send(:state))
         assert_equal "running", entry.fetch("status")
         assert_includes manager.events, [:reset, "main"]
+      end
+    end
+  end
+
+  def test_failed_manager_preparation_preserves_retryable_state
+    with_repo do |cli, root|
+      manager = ManagerDouble.new
+      manager.prepare_result = false
+      Brunch::Managers.stub(:build, manager) do
+        error = assert_raises(Brunch::Errors::OperationError) { cli.send(:environment_lifecycle).worktree_activate(root) }
+        assert_equal "Could not prepare environment for #{root}.", error.message
+        record = cli.send(:state).fetch("worktrees").values.first
+        assert_empty record.fetch("environments")
+
+        manager.prepare_result = true
+        cli.send(:environment_lifecycle).worktree_activate(root)
+        entry = cli.send(:state).fetch("worktrees").values.first.fetch("environments").values.first
+        assert_equal "running", entry.fetch("status")
       end
     end
   end
