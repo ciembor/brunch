@@ -43,8 +43,8 @@ module Brunch
 
         def assign_ports(path, manager, document)
           mappings = Brunch::Ports::ComposeMappings.extract(document)
+          id = @git_repository.worktree_identity(path)
           @state_repository.with_state_lock do |data|
-            id = @git_repository.worktree_identity(path)
             reservation = Brunch::Ports::Allocator::Reservation.new(id: id, data: data, manager: manager, mappings: mappings)
             @port_allocator.reserve_compose_ports(reservation)
           end

@@ -3,6 +3,34 @@
 require_relative "../../support/worktree_contract_support"
 
 class WorktreePortsTest < WorktreeContractSupport
+  def test_auto_ports_resolves_worktree_identity_outside_global_state_lock
+    with_repo do |cli, root|
+      repository = cli.send(:state_repository)
+      git_repository = cli.send(:git_repository)
+      id = git_repository.worktree_identity(root)
+      repository.with_state_lock do |data|
+        data.fetch("worktrees")[id] = { "path" => root, "port" => 3000, "environments" => {} }
+      end
+      state_lock = File.join(File.dirname(repository.path), "lock")
+      lock_available = nil
+      original_identity = git_repository.method(:worktree_identity)
+      git_repository.define_singleton_method(:worktree_identity) do |path|
+        File.open(state_lock, "w") do |lock|
+          lock_available = lock.flock(File::LOCK_EX | File::LOCK_NB)
+          lock.flock(File::LOCK_UN) if lock_available
+        end
+        original_identity.call(path)
+      end
+      entry = { "compose_file" => "compose.yaml", "control" => File.join(root, "control"),
+                "project" => "project", "snapshot" => root, "port" => 3000, "ref" => "main" }
+      manager = ManagerDouble.new
+      manager.define_singleton_method(:render_compose) { |_entry| ["services: {}\n", nil] }
+
+      cli.send(:compose_renderer).render(root, entry, manager)
+      assert lock_available
+    end
+  end
+
   def test_auto_ports_render_a_private_compose_file_and_persist_assignments
     with_repo do |cli, root|
       File.write(File.join(root, "compose.yaml"), "services: {}\n")
