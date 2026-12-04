@@ -30,6 +30,8 @@ module Brunch
       false
     end
 
+    private
+
     def resume_manager(activation)
       activation => { existing:, id:, ref: }
       manager = @manager_factory.build(existing.fetch("configuration"))

@@ -29,6 +29,8 @@ module Brunch
       @state_repository.with_worktree_lock(id) { activate_locked(activation_for(id, path, force)) }
     end
 
+    private
+
     def activation_for(id, path, force)
       ref, head = @git_repository.worktree_ref(path)
       config = @configuration.load(path)
@@ -56,8 +58,6 @@ module Brunch
       !force && snapshot == path && status == "running" &&
         current_ref == ref && @manager_factory.build(config).status(existing) != "stopped"
     end
-
-    private
 
     attr_reader :activation_store, :activation_flow
 

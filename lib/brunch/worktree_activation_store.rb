@@ -90,6 +90,8 @@ module Brunch
       end
     end
 
+    private
+
     def with_state_lock(&) = @state_repository.with_state_lock(&)
 
     def read = @state_repository.read
