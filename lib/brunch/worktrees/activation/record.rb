@@ -19,10 +19,14 @@ module Brunch
         end
 
         def reserve(port_allocator)
+          reserve_with_port(port_for(port_allocator))
+        end
+
+        def reserve_with_port(port)
           previous = previous_for
-          port = port_for(port_allocator)
+          @record["port"] ||= port
           @record["path"] = @activation.path
-          [previous, port]
+          [previous, @record.fetch("port")]
         end
 
         def previous_for

@@ -3,6 +3,43 @@
 require_relative "../../support/worktree_contract_support"
 
 class WorktreeActivationTest < WorktreeContractSupport
+  def test_worktree_port_probe_runs_outside_global_lock_and_retries_new_reservation
+    with_repo do |cli, root|
+      repository = cli.send(:state_repository)
+      manager = ManagerDouble.new
+      state_lock = File.join(File.dirname(repository.path), "lock")
+      lock_available = nil
+      first_probe = true
+      manager.define_singleton_method(:port_available?) do |port, **_options|
+        File.open(state_lock, "w") do |lock|
+          lock_available = lock.flock(File::LOCK_EX | File::LOCK_NB)
+          lock.flock(File::LOCK_UN) if lock_available
+        end
+        if first_probe
+          first_probe = false
+          repository.with_state_lock do |data|
+            data.fetch("worktrees")["other"] = { "path" => "/other", "port" => port, "environments" => {} }
+          end
+        end
+        true
+      end
+
+      Brunch::Managers.stub(:build, manager) { cli.send(:environment_lifecycle).activate(root) }
+      assert lock_available
+      records = repository.read.fetch("worktrees")
+      assert_equal 3000, records.fetch("other").fetch("port")
+      assert_equal 3001, records.values.find { |record| record.fetch("path") == root }.fetch("port")
+
+      repository.with_state_lock do |data|
+        data.fetch("worktrees")["third"] = { "path" => "/third", "port" => 3001, "environments" => {} }
+      end
+      id = cli.send(:git_repository).worktree_identity(root)
+      activation = Struct.new(:id, :path, :ref, :manager, :config).new(id, root, "main", manager, "preferred_port" => 3000)
+      error = assert_raises(Brunch::Errors::OperationError) { cli.send(:activation_store).reserve(activation) }
+      assert_includes error.message, "already reserved"
+    end
+  end
+
   def test_worktree_event_ignores_absent_directories_and_activates_existing_ones
     with_repo do |cli, root|
       calls = []

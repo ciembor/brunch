@@ -17,9 +17,31 @@ module Brunch
         end
 
         def reserve(activation)
-          with_state_lock do |data|
-            Record.reserve_from(data, activation).reserve(@port_allocator)
+          loop do
+            result = reserve_snapshot(activation)
+            return result unless result.equal?(Brunch::State::Repository::NO_WRITE)
           end
+        end
+
+        def reserve_snapshot(activation)
+          snapshot = @state_repository.read
+          saved_port = snapshot.fetch("worktrees", {})[activation.id]&.[]("port")
+          port = Record.reserve_from(snapshot, activation).port_for(@port_allocator)
+          with_state_lock { |data| commit_reservation(data, activation, port, saved_port) }
+        end
+
+        # A saved port conflict is an error; a newly selected port can be retried.
+        # :reek:ControlParameter
+        # :reek:LongParameterList
+        def commit_reservation(data, activation, port, saved_port)
+          others = data.fetch("worktrees", {}).except(activation.id)
+          if @port_allocator.reserved_ports("worktrees" => others).include?(port)
+            raise Brunch::Runtime::Errors::OperationError, "Port #{port} is already reserved by another worktree." if saved_port
+
+            return Brunch::State::Repository::NO_WRITE
+          end
+
+          Record.reserve_from(data, activation).reserve_with_port(port)
         end
 
         def checkpoint(id, ref, entry)
@@ -52,6 +74,8 @@ module Brunch
         end
 
         private
+
+        private :reserve_snapshot, :commit_reservation
 
         def with_state_lock(&) = @state_repository.with_state_lock(&)
       end
