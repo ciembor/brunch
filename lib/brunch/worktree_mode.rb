@@ -1,25 +1,88 @@
 # frozen_string_literal: true
 
 module Brunch
+  # Formats published Compose ports for terminal output.
+  module PortDescription
+    module_function
+
+    def label(entry)
+      mappings = Array(entry["ports"])
+      return entry.fetch("port").to_s if mappings.empty?
+
+      mappings.map { |mapping| compact(mapping) }.join(", ")
+    end
+
+    def compact(mapping)
+      "#{mapping.fetch('service')}:#{mapping.fetch('target')}/#{mapping.fetch('protocol')}→#{mapping.fetch('host')}"
+    end
+
+    def detail(mapping)
+      "#{mapping.fetch('service')}:#{mapping.fetch('target')}/#{mapping.fetch('protocol')} → 127.0.0.1:#{mapping.fetch('host')}"
+    end
+  end
+
   module WorktreeMode
-    include EnvironmentLifecycle
-    include BranchReconciler
+    PortDiagnostics = Struct.new(:ports) do
+      def checks
+        {
+          "Unique ports" => ports.uniq.size == ports.size,
+          "Port range" => ports.all? { |port| Configuration::PORT_RANGE.cover?(port) }
+        }
+      end
+    end
+
+    def worktree_manager(entry) = environment_lifecycle.worktree_manager(entry)
+
+    def current_worktree_entry(data, path = repo_root) = environment_lifecycle.current_worktree_entry(data, path)
+
+    def render_compose_ports(path, entry, manager) = environment_lifecycle.render_compose_ports(path, entry, manager)
+
+    def worktree_activate(path, force: false) = environment_lifecycle.worktree_activate(path, force: force)
+
+    def worktree_stop(path) = environment_lifecycle.worktree_stop(path)
+
+    def worktree_remove(path) = environment_lifecycle.worktree_remove(path)
+
+    def worktree_move(old_path, new_path) = environment_lifecycle.worktree_move(old_path, new_path)
+
+    def worktree_repair(path) = environment_lifecycle.worktree_repair(path)
+
+    def worktree_cleanup = environment_lifecycle.worktree_cleanup
+
+    def record_deleted_branch(ref, oid) = branch_reconciler.record_deleted_branch(ref, oid)
+
+    def reconcile_deleted_branches = branch_reconciler.reconcile_deleted_branches
+
+    def settle_deleted_branch(ref, token = nil) = branch_reconciler.settle_deleted_branch(ref, token)
+
+    def reconcile_missing_branches = branch_reconciler.reconcile_missing_branches
+
+    def local_branch_refs = branch_reconciler.local_branch_refs
+
+    def renamed_branch(old_ref, oid, refs) = branch_reconciler.renamed_branch(old_ref, oid, refs)
+
+    def rename_branch_environments(old_ref, new_ref, replace_existing: false)
+      branch_reconciler.rename_branch_environments(old_ref, new_ref, replace_existing: replace_existing)
+    end
+
+    def remove_branch_environments(ref) = branch_reconciler.remove_branch_environments(ref)
 
     def worktree_command(arguments)
       case arguments
       in ["worktree-event", "worktree-created", path, *_]
-        worktree_activate(path) if File.directory?(path)
+        activate_if_directory(path)
       in ["worktree-event", "worktree-removed" | "worktree-pruned", path, *_]
         worktree_remove(path)
       in ["worktree-event", "worktree-moved", old_path, new_path, *_]
         worktree_move(old_path, new_path)
       in ["worktree-event", "worktree-repaired", path, *_]
-        worktree_repair(path) if File.directory?(path)
-      in ["activate"] then worktree_activate(repo_root)
+        repair_if_directory(path)
+      in ["activate"] then activate_current_worktree
       in ["restart"] then worktree_activate(repo_root, force: true)
       in ["start", ref]
-        abort "Start the checked-out branch from its worktree." unless ref == worktree_ref(repo_root).first
-        worktree_activate(repo_root)
+        raise Errors::OperationError, "Start the checked-out branch from its worktree." unless ref == worktree_ref(repo_root).first
+
+        activate_current_worktree
       in ["stop"] then worktree_stop(repo_root)
       in ["branch-deleted", ref, oid] then record_deleted_branch(ref, oid)
       in ["branch-settled", ref, token] then settle_deleted_branch(ref, token)
@@ -40,6 +103,18 @@ module Brunch
       0
     end
 
+    def activate_if_directory(path)
+      worktree_activate(path) if File.directory?(path)
+    end
+
+    def repair_if_directory(path)
+      worktree_repair(path) if File.directory?(path)
+    end
+
+    def activate_current_worktree
+      worktree_activate(repo_root)
+    end
+
     def with_state_lock(&) = state_repository.with_state_lock(&)
 
     def with_worktree_lock(id, &) = state_repository.with_worktree_lock(id, &)
@@ -50,18 +125,9 @@ module Brunch
 
     def worktree_ref(path) = git_repository.worktree_ref(path)
 
-    def worktree_port_for(id, data, manager, base: preferred_port, protocol: "tcp", host_ip: "", extra_reserved: [])
-      port_allocator.worktree_port_for(id, data, manager, base: base, protocol: protocol, host_ip: host_ip,
-                                                          extra_reserved: extra_reserved)
-    end
-
     def reserved_ports(data) = port_allocator.reserved_ports(data)
 
     def assigned_ports(data) = port_allocator.assigned_ports(data)
-
-    def auto_ports?(config) = config.fetch("ports") == "auto"
-
-    def reserve_compose_ports(id, data, manager, mappings) = port_allocator.reserve_compose_ports(id, data, manager, mappings)
 
     def worktree_paths = git_repository.worktree_paths
 
@@ -78,37 +144,24 @@ module Brunch
       data = state
       current_id = worktree_identity(repo_root)
       data.fetch("worktrees", {}).sort_by { |_id, record| record.fetch("path") }.each do |id, record|
-        environments = record.fetch("environments", {})
-        next if environments.empty?
-
-        path = record.fetch("path")
-        puts(id == current_id ? color("● #{path}", 32) : "○ #{path}")
-        branches = environments.sort_by { |ref, _entry| [ref == record["current"] ? 0 : 1, ref] }
-        branches.each_with_index do |(ref, entry), index|
-          prefix = index == branches.length - 1 ? "  └─" : "  ├─"
-          running = ref == record["current"] && entry["status"] == "running"
-          unless running
-            puts color("#{prefix} ○ #{ref}  #{port_label(entry)}", 90)
-            next
-          end
-
-          puts "#{prefix} #{color("● #{ref}", 32)}  #{port_label(entry)}"
-        end
+        WorktreeListPresenter.new(id, record, current_id, method(:puts)).print
       end
     end
 
     def worktree_watch
       raise Errors::OperationError, "brunch watch requires an interactive terminal." unless $stdout.tty?
 
-      loop do
-        print "\e[2J\e[H"
-        worktree_ports
-        puts "\nRefreshing every second. Press Ctrl-C to stop."
-        $stdout.flush
-        sleep 1
-      end
+      loop { refresh_worktree_ports }
     rescue Interrupt
       puts "\nStopped watching."
+    end
+
+    def refresh_worktree_ports
+      print "\e[2J\e[H"
+      worktree_ports
+      puts "\nRefreshing every second. Press Ctrl-C to stop."
+      $stdout.flush
+      sleep 1
     end
 
     def worktree_port(service = nil, target = nil)
@@ -117,24 +170,21 @@ module Brunch
 
       return puts entry.fetch("port") unless service
 
+      puts published_port(entry, service, target)
+    end
+
+    def published_port(entry, service, target)
       mapping = Array(entry["ports"]).find do |candidate|
         candidate["service"] == service && candidate["target"].to_s == target
       end
       raise Errors::OperationError, "No published port for #{service}:#{target}." unless mapping
 
-      puts mapping.fetch("host")
-    end
-
-    def port_label(entry)
-      mappings = Array(entry["ports"])
-      return entry.fetch("port").to_s if mappings.empty?
-
-      mappings.map { |mapping| "#{mapping.fetch('service')}:#{mapping.fetch('target')}/#{mapping.fetch('protocol')}→#{mapping.fetch('host')}" }.join(", ")
+      mapping.fetch("host")
     end
 
     def print_port_mappings(entry)
       Array(entry["ports"]).each do |mapping|
-        puts "  #{mapping.fetch('service')}:#{mapping.fetch('target')}/#{mapping.fetch('protocol')} → 127.0.0.1:#{mapping.fetch('host')}"
+        puts "  #{PortDescription.detail(mapping)}"
       end
     end
 
@@ -149,32 +199,49 @@ module Brunch
       _record, entry = current_worktree_entry(state)
       raise Errors::OperationError, "No Brunch environment in this worktree." unless entry
 
-      abort "Command failed: #{command.join(' ')}" unless system(worktree_manager(entry).environment(entry), *command,
-                                                                 chdir: entry.fetch("snapshot"))
+      raise Errors::OperationError, "Command failed: #{command.join(' ')}" unless system(worktree_manager(entry).environment(entry), *command,
+                                                                                         chdir: entry.fetch("snapshot"))
     end
 
     def worktree_doctor
+      checks = doctor_checks
+      checks.each { |name, passed| puts "#{passed ? 'OK' : 'FAIL'} #{name}" }
+      raise Errors::OperationError, "Brunch doctor found problems." unless checks.values.all?
+    end
+
+    def doctor_checks
       data = state
       ports = assigned_ports(data)
-      paths = worktree_paths
-      hooks_dir = git_output("rev-parse", "--git-path", "hooks")
-      checks = {
+      doctor_runtime_checks.merge(doctor_state_checks(data, ports))
+    end
+
+    def doctor_runtime_checks
+      {
         "Git worktree" => !worktree_identity(repo_root).empty?,
         "git-hooks-ext" => system("ghe", "--version", out: File::NULL, err: File::NULL),
-        "Brunch hooks" => Hooks::EVENTS.all? do |event|
-          path = File.join(hooks_dir, event)
-          File.file?(path) && File.read(path).include?("Brunch::Hooks.dispatch")
-        end,
+        "Brunch hooks" => brunch_hooks?,
         "Configuration" => !configuration.nil?,
-        "Manager" => Managers.build(configuration).available?,
-        "Unique ports" => ports.uniq.size == ports.size,
-        "Port range" => ports.all? { |port| Configuration::PORT_RANGE.cover?(port) },
-        "Git worktree paths" => data.fetch("worktrees", {}).values.all? do |record|
-          paths.include?(record.fetch("path"))
-        end
+        "Manager" => build_manager(configuration).available?
       }
-      checks.each { |name, passed| puts "#{passed ? 'OK' : 'FAIL'} #{name}" }
-      abort "Brunch doctor found problems." unless checks.values.all?
+    end
+
+    def brunch_hooks?
+      hooks_dir = git_output("rev-parse", "--git-path", "hooks")
+      Hooks::EVENTS.all? do |event|
+        path = File.join(hooks_dir, event)
+        File.file?(path) && File.read(path).include?("Brunch::Hooks.dispatch")
+      end
+    end
+
+    def doctor_state_checks(data, ports)
+      paths = worktree_paths
+      PortDiagnostics.new(ports).checks.merge(
+        {
+          "Git worktree paths" => data.fetch("worktrees", {}).values.all? do |record|
+            paths.include?(record.fetch("path"))
+          end
+        }
+      )
     end
   end
 end

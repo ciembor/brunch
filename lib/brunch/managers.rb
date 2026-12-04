@@ -3,10 +3,87 @@
 require "fileutils"
 require "open3"
 require "socket"
+require_relative "errors"
 
 module Brunch
   module Managers
+    # Checks whether a TCP or UDP address can be bound by the local host.
+    class PortProbe
+      def initialize(port, protocol, host_ip)
+        @port = port
+        @protocol = protocol
+        @host_ip = host_ip
+      end
+
+      def available?
+        socket = Socket.new(address_family, socket_type, 0)
+        socket.bind(Socket.sockaddr_in(@port, address))
+        socket.listen(1) if socket_type == Socket::SOCK_STREAM
+        true
+      rescue Errno::EADDRINUSE, Errno::EACCES, Errno::EADDRNOTAVAIL, Errno::EAFNOSUPPORT, SocketError
+        false
+      ensure
+        socket&.close
+      end
+
+      def address = @host_ip.empty? ? "0.0.0.0" : @host_ip
+      def address_family = address.include?(":") ? Socket::AF_INET6 : Socket::AF_INET
+      def socket_type = @protocol == "udp" ? Socket::SOCK_DGRAM : Socket::SOCK_STREAM
+    end
+
+    # Copies the Compose file into a managed control directory when needed.
+    class ComposePreparation
+      def initialize(entry, auto_ports)
+        @entry = entry
+        @auto_ports = auto_ports
+      end
+
+      def prepare
+        source = source_file
+        raise Errors::OperationError, "Missing #{@entry.fetch('compose_file')} in #{@entry.fetch('snapshot')}." unless File.file?(source)
+        return true if @auto_ports
+
+        copy(source)
+        true
+      end
+
+      def source_file
+        snapshot, compose_file = @entry.values_at("snapshot", "compose_file")
+        File.join(snapshot, compose_file)
+      end
+
+      def copy(source)
+        destination = File.join(@entry.fetch("control"), @entry.fetch("compose_file"))
+        FileUtils.mkdir_p(File.dirname(destination))
+        FileUtils.cp(source, destination)
+      end
+    end
+
+    # Checks ports already published by a Compose engine.
+    class PublishedPorts
+      def initialize(port, protocol, host_ip)
+        @port = port
+        @protocol = protocol
+        @host_ip = host_ip
+      end
+
+      def conflict?(output)
+        output.scan(%r{([^,\s]+?):(\d+)->\d+/(tcp|udp)}).any? do |address, mapped_port, mapped_protocol|
+          mapped_port.to_i == @port && mapped_protocol == @protocol && host_ip_conflict?(address)
+        end
+      end
+
+      def host_ip_conflict?(bound)
+        return true if @host_ip.empty? || %w[0.0.0.0 ::].include?(bound)
+
+        ipv6_address = bound.include?(":")
+        bound == @host_ip || (@host_ip == "0.0.0.0" && !ipv6_address) || (@host_ip == "::" && ipv6_address)
+      end
+    end
+
     class Base
+      attr_reader :configuration
+
       def initialize(configuration)
         @configuration = configuration
       end
@@ -15,9 +92,15 @@ module Brunch
 
       def create(_entry) = true
 
+      def prepare_environment(_entry, **_options) = true
+
       def resume(entry, &) = start(entry, &)
 
       def environment(entry)
+        self.class.environment(entry)
+      end
+
+      def self.environment(entry)
         {
           "BRUNCH_REF" => entry.fetch("ref", ""),
           "BRUNCH_PORT" => entry.fetch("port").to_s,
@@ -27,18 +110,10 @@ module Brunch
       end
 
       def port_available?(port, protocol: "tcp", host_ip: "")
-        address = host_ip.empty? ? "0.0.0.0" : host_ip
-        family = address.include?(":") ? Socket::AF_INET6 : Socket::AF_INET
-        type = protocol == "udp" ? Socket::SOCK_DGRAM : Socket::SOCK_STREAM
-        socket = Socket.new(family, type, 0)
-        socket.bind(Socket.sockaddr_in(port, address))
-        socket.listen(1) if type == Socket::SOCK_STREAM
-        true
-      rescue Errno::EADDRINUSE, Errno::EACCES, Errno::EADDRNOTAVAIL, Errno::EAFNOSUPPORT, SocketError
-        false
-      ensure
-        socket&.close
+        self.class.port_available?(port, protocol: protocol, host_ip: host_ip)
       end
+
+      def self.port_available?(port, protocol: "tcp", host_ip: "") = PortProbe.new(port, protocol, host_ip).available?
 
       def stop(_entry) = true
 
@@ -66,12 +141,24 @@ module Brunch
       end
 
       def remove_managed_files(entry)
+        self.class.remove_managed_files(entry)
+      end
+
+      def self.remove_managed_files(entry)
         target = entry["source_type"] == "worktree" ? entry["control"] : entry.fetch("snapshot")
         FileUtils.rm_rf(target) if target
       end
     end
 
     class DockerCompose < Base
+      def prepare_environment(entry, auto_ports:)
+        self.class.prepare_environment(entry, auto_ports: auto_ports)
+      end
+
+      def self.prepare_environment(entry, auto_ports:)
+        ComposePreparation.new(entry, auto_ports).prepare
+      end
+
       def available?
         system("docker", "info", out: File::NULL, err: File::NULL)
       end
@@ -98,7 +185,7 @@ module Brunch
       def healthy?(entry)
         return false unless available?
 
-        output, status = Open3.capture2(*compose_command(entry, "ps", "--status", "running", "--quiet"))
+        output, status = Open3.capture2(*self.class.compose_commands(entry).command("ps", "--status", "running", "--quiet"))
         status.success? && !output.strip.empty?
       end
 
@@ -108,7 +195,8 @@ module Brunch
       end
 
       def render_compose(entry)
-        output, error, status = Open3.capture3(environment(entry), *source_compose_command(entry, "config"), **source_compose_options(entry))
+        builder = self.class.compose_commands(entry)
+        output, error, status = Open3.capture3(environment(entry), *builder.source_command("config"), **builder.source_options)
         return [output, nil] if status.success?
 
         [nil, error]
@@ -116,10 +204,7 @@ module Brunch
 
       def port_available?(port, protocol: "tcp", host_ip: "")
         ports, = Open3.capture2(*ports_command)
-        published = ports.scan(%r{([^,\s]+?):(\d+)->\d+/(tcp|udp)})
-        return false if published.any? do |address, mapped_port, mapped_protocol|
-          mapped_port.to_i == port && mapped_protocol == protocol && host_ip_conflict?(address, host_ip)
-        end
+        return false if PublishedPorts.new(port, protocol, host_ip).conflict?(ports)
 
         super
       end
@@ -142,39 +227,15 @@ module Brunch
         true
       end
 
+      def self.compose_commands(entry) = ComposeCommands::Docker.new(entry)
+
       private
-
-      def host_ip_conflict?(bound, requested)
-        return true if requested.empty? || %w[0.0.0.0 ::].include?(bound)
-
-        bound == requested || (requested == "0.0.0.0" && !bound.include?(":")) || (requested == "::" && bound.include?(":"))
-      end
-
-      def compose_command(entry, *arguments)
-        directory = compose_directory(entry)
-        compose_file = entry.fetch("rendered_compose", File.join(directory, entry.fetch("compose_file")))
-        ["docker", "compose", "--project-name", entry.fetch("project"), "--project-directory", directory, "--file",
-         compose_file, *arguments]
-      end
-
-      def source_compose_command(entry, *arguments)
-        directory = entry.fetch("snapshot")
-        ["docker", "compose", "--project-name", entry.fetch("project"), "--project-directory", directory, "--file",
-         File.join(directory, entry.fetch("compose_file")), *arguments]
-      end
-
-      def compose_options(_entry) = {}
-      def source_compose_options(entry) = compose_options(entry)
-
-      def compose_directory(entry)
-        source = entry.fetch("snapshot")
-        File.file?(File.join(source, entry.fetch("compose_file"))) ? source : entry.fetch("control", source)
-      end
 
       def ports_command = ["docker", "ps", "--format", "{{.Ports}}"]
 
       def compose(entry, *arguments)
-        system(environment(entry), *compose_command(entry, *arguments), **compose_options(entry))
+        builder = self.class.compose_commands(entry)
+        system(environment(entry), *builder.command(*arguments), **builder.options)
       end
     end
 
@@ -191,79 +252,27 @@ module Brunch
         status.success? && !output.strip.empty?
       end
 
+      def self.compose_commands(entry) = ComposeCommands::Podman.new(entry)
+
       private
 
-      def compose_command(entry, *arguments)
-        directory = compose_directory(entry)
-        compose_file = entry.fetch("rendered_compose", File.join(directory, entry.fetch("compose_file")))
-        ["podman", "compose", "-p", entry.fetch("project"), "-f", compose_file, *arguments]
-      end
-
-      def source_compose_command(entry, *arguments)
-        directory = entry.fetch("snapshot")
-        ["podman", "compose", "-p", entry.fetch("project"), "-f", File.join(directory, entry.fetch("compose_file")), *arguments]
-      end
-
-      def compose_options(entry) = { chdir: compose_directory(entry) }
-      def source_compose_options(entry) = { chdir: entry.fetch("snapshot") }
-
       def ports_command = ["podman", "ps", "--format", "{{.Ports}}"]
-
-      def compose(entry, *arguments)
-        system(environment(entry), *compose_command(entry, *arguments), **compose_options(entry))
-      end
     end
 
     class LocalProcess < Base
-      STOP_WAIT_ATTEMPTS = 100
-
       def start(entry)
-        log_directory = entry["source_type"] == "worktree" ? entry.fetch("control") : entry.fetch("snapshot")
-        log_path = File.join(log_directory, ".brunch.log")
-        entry["pid"] =
-          Process.spawn(environment(entry), "sh", "-lc", @configuration.fetch("command"), chdir: entry.fetch("snapshot"),
-                                                                                          out: [log_path, "a"], err: [log_path, "a"], pgroup: true)
-        entry["log_path"] = log_path
-        entry.delete("process_started")
-        process = BranchSettlement.process_info(entry.fetch("pid"))
-        valid_process = process && process.fetch(:group) == entry.fetch("pid") && !process.fetch(:state).start_with?("Z")
-        entry["process_started"] = process.fetch(:started) if valid_process
-        Process.detach(entry.fetch("pid"))
+        LocalProcessLauncher.new(entry, configuration, environment(entry)).start
         yield entry if block_given?
         true
       end
 
       def stop(entry)
-        pid = entry["pid"]
-        return true unless pid
-
-        process = BranchSettlement.process_info(pid)
-        return process_absent?(pid) unless process
-        return true if process.fetch(:state).start_with?("Z")
-        return false unless entry["process_started"].is_a?(String)
-        return !group_running?(pid) unless process.fetch(:started) == entry.fetch("process_started") && process.fetch(:group) == pid
-
-        Process.kill("TERM", -pid)
-        STOP_WAIT_ATTEMPTS.times do
-          return true unless group_running?(pid)
-
-          sleep 0.02
-        end
-        false
-      rescue Errno::ESRCH
-        true
-      rescue Errno::EPERM
-        false
+        LocalProcessState.new(entry, method(:sleep)).stop
       end
 
-      def status(entry)
-        return "running" if running?(entry)
-        return "unknown" if entry["pid"] && !entry["process_started"] && !process_absent?(entry.fetch("pid"))
+      def status(entry) = LocalProcessState.new(entry, method(:sleep)).status
 
-        "stopped"
-      end
-
-      def healthy?(entry) = running?(entry)
+      def healthy?(entry) = LocalProcessState.new(entry, method(:sleep)).running?
 
       def logs(entry, *arguments)
         return super unless arguments.empty?
@@ -274,43 +283,12 @@ module Brunch
         puts File.readlines(path).last(100)
         true
       end
-
-      private
-
-      def running?(entry)
-        pid = entry["pid"]
-        return false unless pid && entry["process_started"].is_a?(String)
-
-        process = BranchSettlement.process_info(pid)
-        return false unless process
-
-        process.fetch(:started) == entry.fetch("process_started") && process.fetch(:group) == pid &&
-          !process.fetch(:state).start_with?("Z")
-      end
-
-      def process_absent?(pid)
-        Process.kill(0, pid)
-        false
-      rescue Errno::ESRCH
-        true
-      rescue Errno::EPERM
-        false
-      end
-
-      def group_running?(pid)
-        Process.kill(0, -pid)
-        true
-      rescue Errno::ESRCH
-        false
-      rescue Errno::EPERM
-        true
-      end
     end
 
     # Runs project-provided commands, making Brunch compatible with tools such
     # as Podman, Kubernetes wrappers, Foreman, or custom process supervisors.
     class Command < Base
-      def create(entry) = run("create", entry, optional: true)
+      def create(entry) = !command?("create") || run("create", entry)
       def start(entry) = run("start", entry)
       def stop(entry) = run("stop", entry)
 
@@ -338,38 +316,37 @@ module Brunch
       def logs(entry, *arguments)
         return super unless command?("logs")
 
-        run("logs", entry, arguments: arguments)
+        run("logs", entry, arguments)
+      end
+
+      def self.directory(entry)
+        snapshot = entry.fetch("snapshot")
+        File.directory?(snapshot) ? snapshot : entry.fetch("control", snapshot)
       end
 
       private
 
-      def run(action, entry, optional: false, arguments: [])
-        command = @configuration.fetch("commands")[action]
-        return true if optional && !command
+      def run(action, entry, arguments = [])
+        command = configuration.fetch("commands")[action]
+        raise Errors::OperationError, "Missing commands.#{action} for the command manager." unless command
 
-        abort "Missing commands.#{action} for the command manager." unless command
-        directory = if File.directory?(entry.fetch("snapshot"))
-                      entry.fetch("snapshot")
-                    else
-                      entry.fetch("control",
-                                  entry.fetch("snapshot"))
-                    end
-        system(environment(entry), "sh", "-lc", command, "brunch", *arguments, chdir: directory)
+        system(environment(entry), "sh", "-lc", command, "brunch", *arguments, chdir: self.class.directory(entry))
       end
 
-      def command?(action) = @configuration.fetch("commands").key?(action)
+      def command?(action) = configuration.fetch("commands").key?(action)
     end
 
     module_function
 
+    MANAGER_TYPES = { "docker_compose" => DockerCompose, "podman_compose" => PodmanCompose,
+                      "local_process" => LocalProcess, "command" => Command }.freeze
+
     def build(configuration)
-      case configuration.fetch("manager")
-      when "docker_compose" then DockerCompose.new(configuration)
-      when "podman_compose" then PodmanCompose.new(configuration)
-      when "local_process" then LocalProcess.new(configuration)
-      when "command" then Command.new(configuration)
-      else abort "Unknown Brunch manager: #{configuration.fetch('manager')}."
-      end
+      manager = configuration.fetch("manager")
+      type = MANAGER_TYPES[manager]
+      raise Errors::OperationError, "Unknown Brunch manager: #{manager}." unless type
+
+      type.new(configuration)
     end
   end
 end

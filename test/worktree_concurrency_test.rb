@@ -20,7 +20,7 @@ class WorktreeConcurrencyTest < Minitest::Test
         define_method(:with_state_lock) do |&block|
           result = super(&block)
           unless @test_paused
-            records = state.fetch("worktrees", {}).values
+            records = read.fetch("worktrees", {}).values
             ready = if stage == "port"
                       records.any? { |record| record["port"] && record.fetch("environments").empty? }
                     else
@@ -34,7 +34,7 @@ class WorktreeConcurrencyTest < Minitest::Test
           result
         end
       end
-      Brunch::CLI.prepend(hook)
+      Brunch::WorktreeActivationStore.prepend(hook)
     elsif stage == "launched"
       hook = Module.new do
         define_method(:start) do |entry, &checkpoint|
@@ -59,7 +59,7 @@ class WorktreeConcurrencyTest < Minitest::Test
           super(id, &block)
         end
       end
-      Brunch::CLI.prepend(hook)
+      Brunch::WorktreeContext.prepend(hook)
     end
     Dir.chdir(root) do
       cli = Brunch::CLI.new
@@ -147,7 +147,7 @@ class WorktreeConcurrencyTest < Minitest::Test
       assert system("git", "-C", root, "switch", "--quiet", "-c", "feature")
       assert_equal 0, run_brunch(root, "activate")
       cli = Brunch::CLI.new
-      assert_raises(SystemExit) { Dir.chdir(root) { cli.send(:worktree_remove, root) } }
+      assert_raises(Brunch::Errors::OperationError) { Dir.chdir(root) { cli.send(:worktree_remove, root) } }
       assert_equal ["feature"], state(root).fetch("worktrees").values.first.fetch("environments").keys
       Dir.chdir(root) { cli.send(:worktree_remove, root) }
       assert_empty state(root).fetch("worktrees")

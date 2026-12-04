@@ -7,52 +7,107 @@ require_relative "compose_ports"
 module Brunch
   # Assigns distinct available host ports and preserves Compose mapping identities.
   class PortAllocator
-    def worktree_port_for(id, data, manager, base: Configuration::PORT_RANGE.begin, protocol: "tcp", host_ip: "", extra_reserved: [])
-      reserved = (reserved_ports(data) + extra_reserved).to_set
-      base = Configuration::PORT_RANGE.begin unless Configuration::PORT_RANGE.cover?(base)
-      (base..Configuration::PORT_RANGE.end).chain(Configuration::PORT_RANGE.begin...base).find do |port|
-        !reserved.include?(port) && manager.port_available?(port, protocol: protocol, host_ip: host_ip)
-      end || abort("No free port for worktree #{id}.")
+    # Describes one search for a free host port.
+    class Search < Struct.new(:id, :data, :manager, :base, :protocol, :host_ip, :extra_reserved, keyword_init: true)
+      DEFAULTS = { base: Configuration::PORT_RANGE.begin, protocol: "tcp", host_ip: "", extra_reserved: [] }.freeze
+
+      def initialize(**attributes)
+        super(**DEFAULTS.merge(attributes))
+      end
+
+      def candidates
+        first, last = Configuration::PORT_RANGE.minmax
+        start = (first..last).cover?(base) ? base : first
+        (start..last).chain(first...start)
+      end
     end
 
-    def reserved_ports(data)
-      assigned_ports(data).uniq
+    Reservation = Struct.new(:id, :data, :manager, :mappings, keyword_init: true)
+    ReservationState = Struct.new(:record, :known, :reserved, :used, keyword_init: true)
+    Candidate = Struct.new(:state, :mapping)
+
+    def worktree_port_for(search)
+      search => { id:, data:, extra_reserved: }
+      reserved = (reserved_ports(data) + extra_reserved).to_set
+      self.class.available_port(search, reserved) || raise(Errors::OperationError, "No free port for worktree #{id}.")
     end
+
+    def self.available_port(search, reserved)
+      search => { manager:, protocol:, host_ip: }
+      search.candidates.find do |port|
+        !reserved.include?(port) && manager.port_available?(port, protocol: protocol, host_ip: host_ip)
+      end
+    end
+
+    def reserved_ports(data) = assigned_ports(data).uniq
 
     def assigned_ports(data)
-      data.fetch("worktrees", {}).values.flat_map do |record|
-        [record["port"], *Array(record["ports"]).map { |mapping| mapping["host"] }]
-      end.compact
+      data.fetch("worktrees", {}).values.flat_map { |record| record_ports(record) }.compact
     end
 
-    def reserve_compose_ports(id, data, manager, mappings)
-      record = data.fetch("worktrees").fetch(id)
-      known = Array(record["ports"])
-      others = data.fetch("worktrees").reject { |worktree_id, _record| worktree_id == id }
-      reserved_elsewhere = reserved_ports("worktrees" => others).to_set
-      used = Set.new
-      assignments = mappings.map do |mapping|
-        existing = known.find { |candidate| ComposePorts.key(candidate) == ComposePorts.key(mapping) }
-        host = if existing && !used.include?(existing.fetch("host")) && !reserved_elsewhere.include?(existing.fetch("host"))
-                 existing.fetch("host")
-               else
-                 preferred = mapping.fetch("published")
-                 protocol = mapping.fetch("protocol")
-                 host_ip = mapping.fetch("host_ip")
-                 if !used.include?(preferred) && !reserved_elsewhere.include?(preferred) &&
-                    manager.port_available?(preferred, protocol: protocol, host_ip: host_ip)
-                   preferred
-                 else
-                   worktree_port_for(id, data, manager, base: preferred, protocol: protocol, host_ip: host_ip,
-                                                        extra_reserved: used.to_a)
-                 end
-               end
-        assignment = mapping.merge("host" => host)
-        used << host
-        assignment
-      end
-      record["ports"] = assignments
-      record["port"] = assignments.first.fetch("host") unless assignments.empty?
+    def record_ports(record)
+      port, mappings = record.values_at("port", "ports")
+      [port, *Array(mappings).map { |mapping| mapping["host"] }]
+    end
+
+    def reserve_compose_ports(reservation)
+      state = reservation_state(reservation)
+      assignments = reservation.mappings.map { |mapping| assign_mapping(reservation, Candidate.new(state, mapping)) }
+      self.class.save_assignments(state.record, assignments)
+    end
+
+    def reservation_state(reservation)
+      reservation => { id:, data: }
+      worktrees = data.fetch("worktrees")
+      record = worktrees.fetch(id)
+      reserved = reserved_ports("worktrees" => worktrees.except(id)).to_set
+      ReservationState.new(record: record, known: Array(record["ports"]), reserved: reserved, used: Set.new)
+    end
+
+    def assign_mapping(reservation, candidate)
+      candidate => { state:, mapping: }
+      host = self.class.reusable_host(candidate) || select_host(reservation, candidate)
+      state.used.add(host)
+      mapping.merge("host" => host)
+    end
+
+    def self.reusable_host(candidate)
+      candidate => { state:, mapping: }
+      state => { known:, reserved:, used: }
+      host = known_host(known, mapping)
+      host unless used.include?(host) || reserved.include?(host)
+    end
+
+    def self.known_host(known, mapping)
+      known.find { |item| ComposePorts.key(item) == ComposePorts.key(mapping) }&.fetch("host")
+    end
+
+    def select_host(reservation, candidate)
+      allocator = self.class
+      search = allocator.search_for(reservation, candidate)
+      return search.base if allocator.preferred_available?(search, candidate.state)
+
+      worktree_port_for(search)
+    end
+
+    def self.search_for(reservation, candidate)
+      reservation => { id:, data:, manager: }
+      candidate => { state:, mapping: }
+      base, protocol, host_ip = mapping.values_at("published", "protocol", "host_ip")
+      Search.new(id: id, data: data, manager: manager, base: base, protocol: protocol, host_ip: host_ip,
+                 extra_reserved: state.used.to_a)
+    end
+
+    def self.preferred_available?(search, state)
+      state => { used:, reserved: }
+      search => { base:, protocol:, host_ip:, manager: }
+      !used.include?(base) && !reserved.include?(base) && manager.port_available?(base, protocol: protocol, host_ip: host_ip)
+    end
+
+    def self.save_assignments(record, assignments)
+      updates = { "ports" => assignments }
+      updates["port"] = assignments.first.fetch("host") unless assignments.empty?
+      record.update(updates)
       assignments
     end
   end

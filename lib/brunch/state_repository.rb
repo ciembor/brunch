@@ -18,39 +18,63 @@ module Brunch
     def read
       return { "worktrees" => {} } unless File.file?(path)
 
-      data = JSON.parse(File.read(path))
-      raise Errors::ConfigurationError, "Invalid Brunch state: expected a JSON object." unless data.is_a?(Hash)
-      if data.fetch("environments", {}).any? || data.key?("active_ref")
-        raise Errors::ConfigurationError, "Legacy branch state found in .git/brunch/state.json; stop old environments before upgrading."
-      end
+      parse_state(File.read(path))
+    end
 
+    def parse_state(contents)
+      data = JSON.parse(contents)
+      validate_state!(data)
       data
     rescue JSON::ParserError => error
       raise Errors::ConfigurationError, "Invalid Brunch state: #{error.message}"
     end
 
+    def validate_state!(data)
+      raise Errors::ConfigurationError, "Invalid Brunch state: expected a JSON object." unless data.is_a?(Hash)
+      return unless self.class.legacy_state?(data)
+
+      raise Errors::ConfigurationError, "Legacy branch state found in .git/brunch/state.json; stop old environments before upgrading."
+    end
+
+    def self.legacy_state?(data)
+      data.fetch("environments", {}).any? || data.key?("active_ref")
+    end
+
     def write(value)
       FileUtils.mkdir_p(@root)
       temporary_path = "#{path}.#{Process.pid}.tmp"
-      File.open(temporary_path, "w", 0o600) do |file|
-        file.write(JSON.pretty_generate(value))
-        file.flush
-        file.fsync
-      end
+      write_temporary(temporary_path, value)
       File.rename(temporary_path, path)
     ensure
       FileUtils.rm_f(temporary_path) if temporary_path
     end
 
-    def with_state_lock
+    def write_temporary(temporary_path, value)
+      FileUtils.mkdir_p(@root)
+      File.open(temporary_path, "w", 0o600) do |file|
+        self.class.write_and_sync(file, value)
+      end
+    end
+
+    def self.write_and_sync(file, value)
+      file.write(JSON.pretty_generate(value))
+      file.flush
+      file.fsync
+    end
+
+    def with_state_lock(&block)
       FileUtils.mkdir_p(@root)
       File.open(File.join(@root, "lock"), "w") do |lock|
         lock.flock(File::LOCK_EX)
-        data = read
-        result = yield(data)
-        write(data)
-        result
+        update_locked_state(&block)
       end
+    end
+
+    def update_locked_state
+      data = read
+      result = yield(data)
+      write(data)
+      result
     end
 
     def with_worktree_lock(id)

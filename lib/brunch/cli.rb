@@ -11,34 +11,44 @@ module Brunch
     ConfigurationError = Errors::ConfigurationError
     OperationError = Errors::OperationError
 
-    def initialize(configuration: Configuration.new, state_repository: nil, git_repository: nil, port_allocator: PortAllocator.new)
+    def initialize(configuration: Configuration.new, state_repository: nil, git_repository: nil, port_allocator: PortAllocator.new,
+                   manager_factory: Managers)
       @configuration_service = configuration
       @state_repository = state_repository
       @git_repository = git_repository
       @port_allocator = port_allocator
+      @manager_factory = manager_factory
     end
 
     def self.start(arguments) = new.start(arguments)
 
     def start(arguments)
+      ensure_repository_directory
+      dispatch(arguments)
+    rescue ConfigurationError, OperationError => error
+      Reporter.exit_status(error)
+    end
+
+    def ensure_repository_directory
       Dir.chdir(repo_root) unless Dir.pwd == repo_root
+    end
+
+    def dispatch(arguments)
       case arguments
       in ["install"] then Hooks.install
       in ["version"] | ["--version"] | ["-v"] then puts Brunch::VERSION
       else
-        unless %w[branch-deleted branch-settled].include?(arguments.first)
-          reconcile_deleted_branches
-          reconcile_missing_branches
-        end
+        reconcile_before_command(arguments)
         return worktree_command(arguments)
       end
       0
-    rescue ConfigurationError => error
-      warn error.message
-      64
-    rescue OperationError => error
-      warn error.message
-      1
+    end
+
+    def reconcile_before_command(arguments)
+      return if %w[branch-deleted branch-settled].include?(arguments.first)
+
+      reconcile_deleted_branches
+      reconcile_missing_branches
     end
 
     private
@@ -53,26 +63,29 @@ module Brunch
 
     attr_reader :port_allocator
 
-    def state_repository = @state_repository ||= StateRepository.new(state_root)
+    def build_manager(config) = @manager_factory.build(config)
 
-    def state_path = state_repository.path
+    def environment_lifecycle
+      services = EnvironmentLifecycle::Services.new(
+        repo_root: repo_root, state_root: state_root, configuration: @configuration_service,
+        state_repository: state_repository, git_repository: git_repository,
+        port_allocator: port_allocator, manager_factory: @manager_factory, reporter: Reporter.new
+      )
+      @environment_lifecycle ||= EnvironmentLifecycle.new(services)
+    end
+
+    def branch_reconciler
+      services = BranchReconciler::Services.new(
+        repo_root: repo_root, state_repository: state_repository,
+        git_repository: git_repository, manager_factory: @manager_factory, reporter: Reporter.new
+      )
+      @branch_reconciler ||= BranchReconciler.new(services)
+    end
+
+    def state_repository = @state_repository ||= StateRepository.new(state_root)
 
     def state = state_repository.read
 
-    def save_state(value) = state_repository.write(value)
-
     def configuration(root: repo_root) = @configuration_service.load(root)
-
-    def validate_configuration!(configured) = @configuration_service.validate_configuration!(configured)
-
-    def preferred_port = configuration.fetch("preferred_port")
-
-    def archive_ref(ref, destination) = git_repository.archive_ref(ref, destination)
-
-    def color(text, code)
-      return text unless $stdout.tty?
-
-      "\e[#{code}m#{text}\e[0m"
-    end
   end
 end

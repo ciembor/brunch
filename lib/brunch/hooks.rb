@@ -15,9 +15,12 @@ module Brunch
                                                                                          out: File::NULL, err: File::NULL)
       abort "Could not install the git-hooks-ext bridge." unless system("ghe", "install")
 
-      hooks_dir = git_output("rev-parse", "--git-path", "hooks")
-      EVENTS.each { |event| install_hook(File.join(hooks_dir, event), event) }
+      install_events(git_output("rev-parse", "--git-path", "hooks"))
       puts "Brunch hooks are installed."
+    end
+
+    def install_events(hooks_dir)
+      EVENTS.each { |event| install_hook(File.join(hooks_dir, event), event) }
     end
 
     def dispatch(event, arguments)
@@ -25,16 +28,28 @@ module Brunch
       when "post-checkout"
         CLI.start(["activate"]) if arguments.fetch(2, "0") == "1"
       when "branch-created", "remote-branch-created", "remote-branch-updated"
-        CLI.start(["register", arguments.fetch(0)])
+        register_branch(arguments)
       when "branch-deleted"
-        with_branch_deletion_hook do
-          CLI.start(["branch-deleted", arguments.fetch(0), arguments.fetch(2)])
-        end
+        dispatch_branch_deletion(arguments)
       when "worktree-created", "worktree-removed", "worktree-moved", "worktree-pruned", "worktree-repaired"
-        CLI.start(["worktree-event", event, *arguments])
+        dispatch_worktree_event(event, arguments)
       else
         abort "Unknown hook event: #{event}"
       end
+    end
+
+    def dispatch_branch_deletion(arguments)
+      with_branch_deletion_hook do
+        CLI.start(["branch-deleted", arguments.fetch(0), arguments.fetch(2)])
+      end
+    end
+
+    def register_branch(arguments)
+      CLI.start(["register", arguments.fetch(0)])
+    end
+
+    def dispatch_worktree_event(event, arguments)
+      CLI.start(["worktree-event", event, *arguments])
     end
 
     def git_output(*arguments)

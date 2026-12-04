@@ -66,7 +66,7 @@ class ManagersContractTest < Minitest::Test
         assert manager.logs(entry)
         assert manager.logs(entry, "--follow", "web")
         assert manager.stop(entry)
-        command = manager.send(:compose_command, entry, "ps")
+        command = manager.class.compose_commands(entry).command("ps")
         assert_includes command, entry.fetch("project")
         assert_includes command, File.join(entry.fetch("snapshot"), "compose.yaml")
         assert(calls.any? { |args, _| args.include?("--tail") })
@@ -108,6 +108,18 @@ class ManagersContractTest < Minitest::Test
           assert_equal [nil, "invalid compose"], manager.render_compose(entry)
         end
       end
+    end
+  end
+
+  def test_compose_preparation_keeps_source_file_private_when_auto_ports_are_enabled
+    with_entry do |entry|
+      source = File.join(entry.fetch("snapshot"), "compose.yaml")
+      File.write(source, "services: {}\n")
+      manager = Brunch::Managers::DockerCompose.new({})
+
+      assert manager.prepare_environment(entry, auto_ports: true)
+      refute_path_exists File.join(entry.fetch("control"), "compose.yaml")
+      assert_equal "services: {}\n", File.read(source)
     end
   end
 
@@ -178,10 +190,10 @@ class ManagersContractTest < Minitest::Test
     Open3.stub(:capture2, ["127.0.0.1:#{port}->80/udp", nil]) do
       assert manager.port_available?(port, protocol: "tcp", host_ip: "127.0.0.1")
     end
-    refute manager.send(:host_ip_conflict?, "127.0.0.1", "127.0.0.2")
-    assert manager.send(:host_ip_conflict?, "0.0.0.0", "127.0.0.2")
-    assert manager.send(:host_ip_conflict?, "127.0.0.1", "0.0.0.0")
-    assert manager.send(:host_ip_conflict?, "::1", "::")
+    refute Brunch::Managers::PublishedPorts.new(port, "tcp", "127.0.0.2").host_ip_conflict?("127.0.0.1")
+    assert Brunch::Managers::PublishedPorts.new(port, "tcp", "127.0.0.2").host_ip_conflict?("0.0.0.0")
+    assert Brunch::Managers::PublishedPorts.new(port, "tcp", "0.0.0.0").host_ip_conflict?("127.0.0.1")
+    assert Brunch::Managers::PublishedPorts.new(port, "tcp", "::").host_ip_conflict?("::1")
   ensure
     server&.close unless server&.closed?
   end
@@ -237,7 +249,7 @@ class ManagersContractTest < Minitest::Test
       refute docker.stop(entry)
       refute docker.reset(entry)
       assert_path_exists entry.fetch("snapshot")
-      assert_equal entry.fetch("control"), docker.send(:compose_directory, entry)
+      assert_equal entry.fetch("control"), docker.class.compose_commands(entry).directory
       [Brunch::Managers::DockerCompose, Brunch::Managers::PodmanCompose].each do |klass|
         manager = klass.new({})
         manager.define_singleton_method(:available?) { false }
@@ -366,8 +378,8 @@ class ManagersContractTest < Minitest::Test
     with_entry do |entry|
       manager = Brunch::Managers::Command.new("commands" => {})
       assert_equal "unknown", manager.status(entry)
-      _out, error = capture_io { assert_raises(SystemExit) { manager.start(entry) } }
-      assert_includes error, "Missing commands.start"
+      error = assert_raises(Brunch::Errors::OperationError) { manager.start(entry) }
+      assert_includes error.message, "Missing commands.start"
     end
   end
 
@@ -400,7 +412,7 @@ class ManagersContractTest < Minitest::Test
         signals << [signal, pid]
         1
       }) do
-        Brunch::BranchSettlement.stub(:process_info, ->(_pid) { process }) do
+        Brunch::ProcessInspector.stub(:process_info, ->(_pid) { process }) do
           refute manager.stop(tracked)
           refute manager.healthy?(tracked)
           assert_equal [[0, -123]], signals
@@ -432,7 +444,7 @@ class ManagersContractTest < Minitest::Test
       entry["process_started"] = "old"
       Process.stub(:spawn, ->(*_arguments, **_options) { 123 }) do
         Process.stub(:detach, proc {}) do
-          Brunch::BranchSettlement.stub(:process_info, ->(_pid) { process }) do
+          Brunch::ProcessInspector.stub(:process_info, ->(_pid) { process }) do
             assert manager.start(entry)
             refute entry.key?("process_started")
             process = { started: "now", group: 456, state: "S" }
@@ -456,7 +468,7 @@ class ManagersContractTest < Minitest::Test
       refute manager.healthy?(entry)
       assert_equal "stopped", manager.status(entry)
 
-      Brunch::BranchSettlement.stub(:process_info, nil) do
+      Brunch::ProcessInspector.stub(:process_info, nil) do
         Process.stub(:kill, ->(_signal, _pid) { raise Errno::ESRCH }) do
           assert manager.stop(tracked)
           assert_equal "stopped", manager.status(entry.merge("pid" => 123))
@@ -471,7 +483,7 @@ class ManagersContractTest < Minitest::Test
       end
 
       process = { started: "replacement", group: 123, state: "S" }
-      Brunch::BranchSettlement.stub(:process_info, ->(_pid) { process }) do
+      Brunch::ProcessInspector.stub(:process_info, ->(_pid) { process }) do
         Process.stub(:kill, ->(_signal, _pid) { raise Errno::ESRCH }) do
           assert manager.stop(tracked)
         end
@@ -490,7 +502,7 @@ class ManagersContractTest < Minitest::Test
       signals = []
       checks = 0
       manager.define_singleton_method(:sleep) { |_seconds| nil }
-      Brunch::BranchSettlement.stub(:process_info, ->(_pid) { process }) do
+      Brunch::ProcessInspector.stub(:process_info, ->(_pid) { process }) do
         Process.stub(:kill, lambda { |signal, pid|
           signals << [signal, pid]
           checks += 1 if signal.eql?(0)
@@ -507,7 +519,7 @@ class ManagersContractTest < Minitest::Test
         end
         Process.stub(:kill, ->(_signal, _pid) { raise Errno::EPERM }) do
           refute manager.stop(tracked)
-          assert manager.send(:group_running?, 123)
+          assert Brunch::LocalProcessState.group_running?(123)
         end
         Process.stub(:kill, ->(_signal, _pid) { raise Errno::ESRCH }) do
           assert manager.stop(tracked)
@@ -536,7 +548,7 @@ class ManagersContractTest < Minitest::Test
       assert_includes err, "not supported"
       refute manager.remove(entry)
       assert_path_exists entry.fetch("snapshot")
-      assert_raises(SystemExit) { Brunch::Managers.build("manager" => "missing") }
+      assert_raises(Brunch::Errors::OperationError) { Brunch::Managers.build("manager" => "missing") }
     end
   end
 end

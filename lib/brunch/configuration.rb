@@ -9,55 +9,117 @@ module Brunch
     PORT_RANGE = (1024..49_151)
     CONFIGURATION_KEYS = %w[manager compose_file command commands preferred_port ports].freeze
     COMMAND_KEYS = %w[create start stop remove status health logs].freeze
+    DEFAULTS = { "manager" => "docker_compose", "compose_file" => "compose.yaml", "preferred_port" => 3000,
+                 "ports" => "manual" }.freeze
 
     def load(root)
-      path = File.join(root, "brunch.yml")
-      configured = File.file?(path) ? YAML.safe_load_file(path, permitted_classes: [], aliases: false) || {} : {}
+      configured = self.class.read_configuration(root)
       validate_configuration!(configured)
-      { "manager" => "docker_compose", "compose_file" => "compose.yaml", "preferred_port" => 3000,
-        "ports" => "manual" }.merge(configured)
+      DEFAULTS.merge(configured)
     rescue Psych::Exception => error
       raise Errors::ConfigurationError, "Invalid brunch.yml: #{error.message}"
+    end
+
+    def self.read_configuration(root)
+      path = File.join(root, "brunch.yml")
+      File.file?(path) ? YAML.safe_load_file(path, permitted_classes: [], aliases: false) || {} : {}
     end
 
     def validate_configuration!(configured)
       raise Errors::ConfigurationError, "brunch.yml must contain a mapping." unless configured.is_a?(Hash)
 
-      unknown = configured.keys - CONFIGURATION_KEYS
-      raise Errors::ConfigurationError, "Unknown brunch.yml key(s): #{unknown.join(', ')}." unless unknown.empty?
+      validate_keys!(configured, CONFIGURATION_KEYS, "brunch.yml")
+      value = DEFAULTS.merge(configured)
+      validate_values!(value)
+    end
 
-      value = { "manager" => "docker_compose", "compose_file" => "compose.yaml", "preferred_port" => 3000,
-                "ports" => "manual" }.merge(configured)
-      unless %w[docker_compose podman_compose local_process command].include?(value["manager"])
-        raise Errors::ConfigurationError, "Unknown Brunch manager: #{value['manager']}."
-      end
-      unless value["preferred_port"].is_a?(Integer) && PORT_RANGE.cover?(value["preferred_port"])
-        raise Errors::ConfigurationError, "preferred_port must be a number from #{PORT_RANGE.begin} to #{PORT_RANGE.end}."
-      end
-      if %w[docker_compose podman_compose].include?(value["manager"]) && (!value["compose_file"].is_a?(String) || value["compose_file"].empty?)
-        raise Errors::ConfigurationError, "compose_file must be a non-empty string."
-      end
-      raise Errors::ConfigurationError, "ports must be manual or auto." unless %w[manual auto].include?(value["ports"])
-      if value["ports"] == "auto" && !%w[docker_compose podman_compose].include?(value["manager"])
-        raise Errors::ConfigurationError, "ports: auto requires a Docker Compose or Podman Compose manager."
-      end
-      if value["manager"] == "local_process" && (!value["command"].is_a?(String) || value["command"].empty?)
-        raise Errors::ConfigurationError, "local_process manager requires a non-empty command."
-      end
-      return unless value["manager"] == "command"
+    def validate_values!(value)
+      validate_manager!(value)
+      validate_port!(value)
+      validate_compose!(value)
+      validate_command!(value)
+    end
 
-      commands = value["commands"]
+    def validate_keys!(value, allowed, label)
+      unknown = value.keys - allowed
+      self.class.raise_unknown_keys!(unknown, label)
+    end
+
+    def self.raise_unknown_keys!(unknown, label)
+      return if unknown.empty?
+
+      raise Errors::ConfigurationError, "Unknown #{label} key(s): #{unknown.join(', ')}."
+    end
+
+    def validate_manager!(value)
+      manager = value["manager"]
+      return if %w[docker_compose podman_compose local_process command].include?(manager)
+
+      raise Errors::ConfigurationError, "Unknown Brunch manager: #{manager}."
+    end
+
+    def validate_port!(value)
+      port = value["preferred_port"]
+      return if port.is_a?(Integer) && PORT_RANGE.cover?(port)
+
+      raise Errors::ConfigurationError, "preferred_port must be a number from #{PORT_RANGE.begin} to #{PORT_RANGE.end}."
+    end
+
+    def validate_compose!(value)
+      manager, compose_file, ports = value.values_at("manager", "compose_file", "ports")
+      compose = %w[docker_compose podman_compose].include?(manager)
+      raise Errors::ConfigurationError, "compose_file must be a non-empty string." if compose && (!compose_file.is_a?(String) || compose_file.empty?)
+
+      validate_ports!(ports, compose)
+    end
+
+    def validate_ports!(ports, compose)
+      raise Errors::ConfigurationError, "ports must be manual or auto." unless %w[manual auto].include?(ports)
+      raise Errors::ConfigurationError, "ports: auto requires a Docker Compose or Podman Compose manager." if ports == "auto" && !compose
+    end
+
+    def validate_command!(value)
+      manager, command, commands = value.values_at("manager", "command", "commands")
+      validate_local_process!(command) if manager == "local_process"
+      validate_commands!(commands) if manager == "command"
+    end
+
+    def validate_local_process!(command)
+      return if self.class.valid_command?(command)
+
+      raise Errors::ConfigurationError, "local_process manager requires a non-empty command."
+    end
+
+    def validate_commands!(commands)
       raise Errors::ConfigurationError, "command manager requires a commands mapping." unless commands.is_a?(Hash)
 
-      unknown = commands.keys - COMMAND_KEYS
-      raise Errors::ConfigurationError, "Unknown commands key(s): #{unknown.join(', ')}." unless unknown.empty?
+      validate_keys!(commands, COMMAND_KEYS, "commands")
+      validate_command_actions!(commands)
+    end
 
-      %w[start stop remove].each do |action|
-        raise Errors::ConfigurationError, "command manager requires commands.#{action}." unless commands[action].is_a?(String) && !commands[action].empty?
+    def validate_command_actions!(commands)
+      %w[start stop remove].each { |action| validate_required_command!(commands, action) }
+      %w[create status health logs].each { |action| validate_optional_command!(commands, action) }
+    end
+
+    def validate_required_command!(commands, action)
+      command = commands[action]
+      return if self.class.valid_command?(command)
+
+      raise Errors::ConfigurationError, "command manager requires commands.#{action}."
+    end
+
+    def validate_optional_command!(commands, action)
+      command = commands.fetch(action, :missing)
+      case command
+      when :missing, String then return
       end
-      %w[create status health logs].each do |action|
-        raise Errors::ConfigurationError, "commands.#{action} must be a string." if commands.key?(action) && !commands[action].is_a?(String)
-      end
+
+      raise Errors::ConfigurationError, "commands.#{action} must be a string."
+    end
+
+    def self.valid_command?(command)
+      command.is_a?(String) && !command.empty?
     end
   end
 end

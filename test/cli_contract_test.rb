@@ -61,7 +61,7 @@ class CliContractTest < Minitest::Test
       assert_equal({ "worktrees" => {} }, cli.send(:state))
       path = File.join(root, ".git", "brunch", "state.json")
       data = { "worktrees" => { "id" => { "port" => 3000 } } }
-      cli.send(:save_state, data)
+      cli.send(:state_repository).write(data)
       assert_equal data, cli.send(:state)
       assert_empty Dir.glob("#{path}.*.tmp")
       ["{broken", "[]", '{"environments":{"old":{}}}', '{"active_ref":"main"}'].each do |contents|
@@ -71,7 +71,7 @@ class CliContractTest < Minitest::Test
       end
       File.write(path, JSON.generate(data))
       FileUtils.stub(:mkdir_p, ->(_path) { raise Errno::EACCES }) do
-        assert_raises(Errno::EACCES) { cli.send(:save_state, "worktrees" => {}) }
+        assert_raises(Errno::EACCES) { cli.send(:state_repository).write("worktrees" => {}) }
       end
       assert_equal data, cli.send(:state)
     end
@@ -85,16 +85,17 @@ class CliContractTest < Minitest::Test
     state_repository = Object.new
     state_repository.define_singleton_method(:read) { { "worktrees" => { "injected" => {} } } }
     port_allocator = Object.new
-    port_allocator.define_singleton_method(:worktree_port_for) do |_id, _data, _manager, **options|
-      options.fetch(:base) + 1
+    port_allocator.define_singleton_method(:worktree_port_for) do |search|
+      search.base + 1
     end
 
     cli = Brunch::CLI.new(configuration: configuration, git_repository: git_repository,
                           state_repository: state_repository, port_allocator: port_allocator)
     assert_equal "/injected/repo", cli.send(:repo_root)
     assert_equal({ "worktrees" => { "injected" => {} } }, cli.send(:state))
-    assert_equal 4000, cli.send(:preferred_port)
-    assert_equal 4001, cli.send(:worktree_port_for, "injected", {}, Object.new)
+    assert_equal 4000, cli.send(:configuration).fetch("preferred_port")
+    search = Brunch::PortAllocator::Search.new(id: "injected", data: {}, manager: Object.new, base: 4000)
+    assert_equal 4001, cli.send(:port_allocator).worktree_port_for(search)
   end
 
   def test_configuration_defaults_and_validates_supported_keys
@@ -136,16 +137,16 @@ class CliContractTest < Minitest::Test
       failure = Object.new
       failure.define_singleton_method(:success?) { false }
       Open3.stub(:capture2, ["", failure]) do
-        assert_raises(SystemExit) { cli.send(:git_output, "rev-parse", "HEAD") }
+        assert_raises(Brunch::Errors::OperationError) { cli.send(:git_output, "rev-parse", "HEAD") }
       end
       Open3.stub(:pipeline, [failure]) do
-        assert_raises(SystemExit) { cli.send(:archive_ref, "HEAD", File.join(root, "control")) }
+        assert_raises(Brunch::Errors::OperationError) { cli.send(:git_repository).archive_ref("HEAD", File.join(root, "control")) }
       end
       fake_stdout = StringIO.new
       fake_stdout.define_singleton_method(:tty?) { true }
       original = $stdout
       $stdout = fake_stdout
-      assert_equal "\e[32mactive\e[0m", cli.send(:color, "active", 32)
+      assert_equal "\e[32mactive\e[0m", Brunch::TerminalColor.color("active", 32)
     ensure
       $stdout = original if original
     end
