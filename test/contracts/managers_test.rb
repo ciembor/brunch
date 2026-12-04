@@ -405,6 +405,22 @@ class ManagersContractTest < Minitest::Test
     end
   end
 
+  def test_local_process_logs_handles_empty_and_large_files
+    with_entry do |entry|
+      manager = Brunch::Managers::LocalProcess.new("command" => "true")
+      path = File.join(entry.fetch("snapshot"), "run.log")
+      File.write(path, "")
+      output, = capture_io { assert manager.logs(entry.merge("log_path" => path)) }
+      assert_empty output
+
+      File.open(path, "w") { |file| 10_000.times { |number| file.puts("line #{number}") } }
+      output, = capture_io { assert manager.logs(entry.merge("log_path" => path)) }
+      assert_equal 100, output.lines.size
+      assert_equal "line 9900\n", output.lines.first
+      assert_equal "line 9999\n", output.lines.last
+    end
+  end
+
   def test_local_process_does_not_signal_reused_pid_or_unverified_legacy_process
     with_entry do |entry|
       manager = Brunch::Managers::LocalProcess.new("command" => "true")

@@ -24,13 +24,18 @@ module Brunch
 
       def healthy?(entry) = Brunch::Managers::LocalProcess::State.new(entry, method(:sleep)).running?
 
+      # :reek:TooManyStatements
       def logs(entry, *arguments)
         return super unless arguments.empty?
 
         path = entry["log_path"]
         return super unless path && File.file?(path)
 
-        reporter.notice(File.readlines(path).last(100))
+        lines = File.foreach(path).each_with_object([]) do |line, tail|
+          tail << line
+          tail.shift if tail.size > 100
+        end
+        reporter.notice(lines)
         true
       end
     end
