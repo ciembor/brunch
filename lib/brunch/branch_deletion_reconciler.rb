@@ -1,47 +1,10 @@
 # frozen_string_literal: true
 
+require_relative "branch_deletion/deletion"
+require_relative "branch_deletion/event"
+require_relative "branch_deletion/settlement_request"
+
 module Brunch
-  # Captures the queued Git event and its persisted format.
-  BranchDeletion = Struct.new(:ref, :value) do
-    def queued? = value.is_a?(Hash)
-    def details = queued? ? value : { "oid" => value }
-    def identity = details["git"]
-    def oid = details.fetch("oid")
-    def token = details["token"]
-
-    def running?(settlement)
-      git = identity
-      git && settlement.running?(git)
-    end
-
-    def clear_from(data)
-      data.fetch("deleted_branches", {}).delete_if { |key, pending| key == ref && pending == value }
-    end
-  end
-
-  # Carries deletion-hook details into the state queue.
-  BranchDeletionEvent = Struct.new(:ref, :oid, :git, :token) do
-    def payload = git ? { "oid" => oid, "git" => git, "token" => token } : oid
-
-    def enqueue_in(data) = (data["deleted_branches"] ||= {})[ref] = payload
-
-    def queue_in(data)
-      return false unless BranchEnvironmentStore.any?(data, ref)
-
-      enqueue_in(data)
-      true
-    end
-  end
-
-  # Tracks one settlement attempt across the branch lock.
-  BranchSettlementRequest = Struct.new(:ref, :token, :deletion) do
-    def valid? = deletion.value && (token.nil? || deletion.token == token)
-
-    def clear_from(data) = deletion.clear_from(data)
-
-    def target(git_repository) = git_repository.deleted_branch_target(ref, deletion.oid)
-  end
-
   # Settles queued branch deletions after Git finishes updating refs.
   class BranchDeletionReconciler
     # Keep event settlement dependencies explicit at the application boundary.

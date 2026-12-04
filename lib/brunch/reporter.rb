@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "terminal_color"
+
 module Brunch
   # Writes lifecycle messages to the appropriate terminal stream.
   class Reporter
@@ -20,16 +22,5 @@ module Brunch
     end
 
     def self.exit_status(error) = new.exit_status(error)
-  end
-
-  # Applies ANSI styling only for interactive output.
-  module TerminalColor
-    module_function
-
-    def color(text, code)
-      return text unless $stdout.tty?
-
-      "\e[#{code}m#{text}\e[0m"
-    end
   end
 end

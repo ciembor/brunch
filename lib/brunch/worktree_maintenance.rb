@@ -1,19 +1,8 @@
 # frozen_string_literal: true
 
+require_relative "worktree_move"
+
 module Brunch
-  # Carries the destination of one worktree relocation.
-  WorktreeMove = Struct.new(:id, :path) do
-    def update_record(data)
-      record = data.fetch("worktrees").fetch(id)
-      record["path"] = path
-      record.fetch("environments").each_value { |entry| update_entry(entry) }
-    end
-
-    def update_entry(entry)
-      entry.update("snapshot" => path, "status" => "stopped")
-    end
-  end
-
   # Stops, moves, repairs, and removes recorded worktree environments.
   # This class owns the cohesive set of maintenance operations for a worktree.
   # :reek:TooManyMethods

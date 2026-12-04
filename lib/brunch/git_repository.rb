@@ -4,33 +4,12 @@ require "digest"
 require "fileutils"
 require "open3"
 require_relative "errors"
+require_relative "git_repository/branch_rename_search"
 
 module Brunch
   # Owns Git queries and the committed control copy for each environment.
   class GitRepository
     BranchRename = Struct.new(:old_ref, :old_oid, :new_ref)
-
-    # Tracks missing reflogs while looking for a Git branch rename.
-    class BranchRenameSearch
-      def initialize(old_ref, old_oid)
-        @old_ref = old_ref
-        @old_oid = old_oid
-        @missing_reflog = false
-      end
-
-      def find(refs)
-        full_ref = refs.find { |new_ref| renamed?(new_ref) }
-        return full_ref.delete_prefix("refs/heads/") if full_ref
-
-        :unknown if @missing_reflog
-      end
-
-      def renamed?(new_ref)
-        output, success = GitRepository.capture_git(["reflog", "show", "--format=%H %gs", new_ref])
-        @missing_reflog ||= !success
-        success && GitRepository.reflog_renamed?(output, BranchRename.new(@old_ref, @old_oid, new_ref))
-      end
-    end
 
     def git_output(*arguments)
       self.class.capture_git!(arguments, "Git command failed: git #{arguments.join(' ')}").strip
