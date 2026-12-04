@@ -4,6 +4,7 @@ require "fileutils"
 require "open3"
 require "socket"
 require_relative "errors"
+require_relative "reporter"
 
 module Brunch
   module Managers
@@ -84,14 +85,17 @@ module Brunch
     class Base
       attr_reader :configuration
 
+      private attr_reader :reporter
+
       def self.supports_auto_ports? = false
 
       def self.configuration_keys = []
 
       def self.validate_configuration!(_configuration) = true
 
-      def initialize(configuration)
+      def initialize(configuration, reporter = Reporter.new)
         @configuration = configuration
+        @reporter = reporter
       end
 
       def available? = true
@@ -134,7 +138,7 @@ module Brunch
       def healthy?(_entry) = false
 
       def logs(_entry, *_arguments)
-        warn "Logs are not supported by this manager."
+        @reporter.warning("Logs are not supported by this manager.")
         false
       end
 
@@ -313,7 +317,7 @@ module Brunch
         path = entry["log_path"]
         return super unless path && File.file?(path)
 
-        puts File.readlines(path).last(100)
+        reporter.notice(File.readlines(path).last(100))
         true
       end
     end

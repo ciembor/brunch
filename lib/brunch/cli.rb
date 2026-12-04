@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Brunch
-  # The remaining command methods move to CommandRouter in the next stage.
+  # Entry point and composition root for the command-line application.
   # :reek:TooManyMethods
   class CLI
     PORT_RANGE = Configuration::PORT_RANGE
@@ -26,7 +26,7 @@ module Brunch
       ensure_repository_directory
       dispatch(arguments)
     rescue ConfigurationError, OperationError => error
-      Reporter.exit_status(error)
+      reporter.exit_status(error)
     end
 
     private

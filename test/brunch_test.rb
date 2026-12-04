@@ -1,10 +1,25 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require "stringio"
 require "tmpdir"
 require_relative "../lib/brunch"
 
 class BrunchTest < Minitest::Test
+  def test_reporter_accepts_streams_and_preserves_exit_codes
+    output = StringIO.new
+    errors = StringIO.new
+    reporter = Brunch::Reporter.new(out: output, err: errors)
+    reporter.notice("ready")
+    reporter.warning("warning")
+    assert_equal 64, reporter.exit_status(Brunch::Errors::ConfigurationError.new("bad config"))
+    assert_equal 1, reporter.exit_status(Brunch::Errors::OperationError.new("failed"))
+    assert_equal "ready\n", output.string
+    assert_equal "warning\nbad config\nfailed\n", errors.string
+    _out, error = capture_io { assert_equal 1, Brunch::Reporter.exit_status(Brunch::Errors::OperationError.new("other")) }
+    assert_equal "other\n", error
+  end
+
   def test_has_a_version
     refute_empty Brunch::VERSION
   end

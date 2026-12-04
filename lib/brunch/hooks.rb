@@ -5,6 +5,7 @@ require "open3"
 
 module Brunch
   module Hooks
+    # Hook scripts are separate entry points; abort preserves their failure status for Git.
     EVENTS = %w[branch-created branch-deleted remote-branch-created remote-branch-updated post-checkout worktree-created
                 worktree-removed worktree-moved worktree-pruned worktree-repaired].freeze
 

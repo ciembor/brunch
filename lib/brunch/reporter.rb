@@ -3,14 +3,23 @@
 module Brunch
   # Writes lifecycle messages to the appropriate terminal stream.
   class Reporter
-    def notice(message) = puts(message)
+    def initialize(out: nil, err: nil)
+      @out = out
+      @err = err
+    end
 
-    def warning(message) = warn(message)
+    def notice(message) = (@out || $stdout).puts(message)
 
-    def self.exit_status(error)
-      warn error.message
+    def warning(message) = (@err || $stderr).puts(message)
+
+    # Presentation must inspect both the error message and its category.
+    # :reek:FeatureEnvy
+    def exit_status(error)
+      warning(error.message)
       error.is_a?(Errors::ConfigurationError) ? 64 : 1
     end
+
+    def self.exit_status(error) = new.exit_status(error)
   end
 
   # Applies ANSI styling only for interactive output.
