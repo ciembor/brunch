@@ -10,13 +10,17 @@ module Brunch
         end
 
         def update(record)
-          return unless record
+          return unless applicable?(record)
+
+          rename_entry(record.fetch("environments"))
+          record["current"] = new_ref if record["current"] == old_ref
+        end
+
+        def applicable?(record)
+          return false unless record
 
           environments = record.fetch("environments", {})
-          return unless environments.key?(old_ref) && !environments.key?(new_ref)
-
-          rename_entry(environments)
-          record["current"] = new_ref if record["current"] == old_ref
+          environments.key?(old_ref) && !environments.key?(new_ref)
         end
 
         def rename_entry(environments)
@@ -38,16 +42,19 @@ module Brunch
         data.fetch("worktrees", {}).values.any? { |record| record.fetch("environments", {}).key?(ref) }
       end
 
+      # The snapshot is read once so unaffected worktrees are not written.
+      # :reek:TooManyStatements
       def rename(old_ref, new_ref, replace_existing: false)
-        return unless self.class.any?(state, old_ref)
+        snapshot = @state_repository.read
+        return unless self.class.any?(snapshot, old_ref)
 
         request = Rename.new(old_ref, new_ref, replace_existing)
         request.prepare(self)
-        state.fetch("worktrees", {}).each_key { |id| rename_worktree(id, request) }
+        snapshot.fetch("worktrees", {}).each_key { |id| rename_worktree(id, request) }
       end
 
       def remove(ref)
-        state.fetch("worktrees", {}).each_key { |id| remove_worktree_branch(Branch.new(id, ref)) }
+        @state_repository.read.fetch("worktrees", {}).each_key { |id| remove_worktree_branch(Branch.new(id, ref)) }
       end
 
       def self.remove_record_entry(record, ref)
@@ -58,6 +65,8 @@ module Brunch
 
       def rename_worktree(id, request)
         with_worktree_lock(id) do
+          next unless request.applicable?(@state_repository.read.fetch("worktrees", {})[id])
+
           @state_repository.with_state_lock { |data| request.update(data.fetch("worktrees", {})[id]) }
         end
       end
@@ -89,7 +98,7 @@ module Brunch
 
       def branch_entry(branch)
         id, ref = branch.to_h.fetch_values(:id, :ref)
-        record = state.fetch("worktrees", {})[id]
+        record = @state_repository.read.fetch("worktrees", {})[id]
         record && record.fetch("environments", {})[ref]
       end
 
@@ -99,8 +108,6 @@ module Brunch
         record = worktrees.fetch(id)
         worktrees.delete(id) if self.class.remove_record_entry(record, ref)
       end
-
-      def state = @state_repository.read
 
       def with_worktree_lock(id, &) = @state_repository.with_worktree_lock(id, &)
     end
