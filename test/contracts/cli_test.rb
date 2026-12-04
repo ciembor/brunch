@@ -48,6 +48,15 @@ class CliContractTest < Minitest::Test
       _output, error = capture_io { assert_equal 64, cli.start(["status"]) }
       assert_includes error, "invalid"
 
+      result = Errno::EACCES.new("state.json")
+      _output, error = capture_io { assert_equal 1, cli.start(["status"]) }
+      assert_includes error, "System operation failed"
+      assert_includes error, "state.json"
+
+      result = IOError.new("cannot read state")
+      _output, error = capture_io { assert_equal 1, cli.start(["status"]) }
+      assert_includes error, "cannot read state"
+
       subdirectory = File.join(root, "nested")
       Dir.mkdir(subdirectory)
       Dir.chdir(subdirectory)

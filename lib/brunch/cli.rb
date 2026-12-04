@@ -22,6 +22,7 @@ module Brunch
 
     def self.start(arguments) = new.start(arguments)
 
+    # :reek:TooManyStatements
     def start(arguments)
       return print_version if arguments.one? && %w[version --version -v].include?(arguments.first)
 
@@ -29,6 +30,8 @@ module Brunch
       dispatch(arguments)
     rescue ConfigurationError, OperationError => error
       reporter.exit_status(error)
+    rescue SystemCallError, IOError => error
+      reporter.exit_status(OperationError.new("System operation failed: #{error.message}"))
     end
 
     private
