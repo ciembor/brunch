@@ -70,11 +70,11 @@ module Brunch
         end
 
         def reset_existing(activation)
-          existing, path = activation.to_h.fetch_values(:existing, :path)
+          existing = activation.existing
           return unless existing
 
           manager = @manager_factory.build(existing.fetch("configuration"))
-          raise Brunch::Runtime::Errors::OperationError, "Could not reset environment for #{path}." unless manager.reset(existing)
+          raise Brunch::Runtime::Errors::OperationError, "Could not reset environment for #{activation.path}." unless manager.reset(existing)
         end
 
         def prepare_entry(activation)
@@ -108,8 +108,7 @@ module Brunch
         end
 
         def control_for(activation, project)
-          existing = activation.to_h.fetch(:existing)
-          existing&.fetch("control") || File.join(@state_root, "controls", project)
+          activation.existing&.fetch("control") || File.join(@state_root, "controls", project)
         end
 
         def start_entry(activation)
