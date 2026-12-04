@@ -22,7 +22,7 @@ class StateRepositoryTest < Minitest::Test
       data = { "worktrees" => { "id" => { "port" => 3000 } } }
       repository.write(data)
       assert_equal data, repository.read
-      assert_empty Dir.glob("#{path}.*.tmp")
+      assert_empty Dir.glob(File.join(File.dirname(path), "state-*.tmp"))
       ["{broken", "[]", '{"environments":{"old":{}}}', '{"active_ref":"main"}'].each do |contents|
         File.write(path, contents)
         assert_raises(Brunch::CLI::ConfigurationError) { repository.read }
@@ -33,6 +33,27 @@ class StateRepositoryTest < Minitest::Test
         assert_raises(Errno::EACCES) { repository.write("worktrees" => {}) }
       end
       assert_equal data, repository.read
+    end
+  end
+
+  def test_concurrent_writes_use_unique_temporary_files
+    Dir.mktmpdir("brunch-state-test") do |root|
+      repository = Brunch::StateRepository.new(root)
+      writes = 20.times.map do |number|
+        Thread.new { repository.write("worktrees" => { number.to_s => { "port" => 3000 + number } }) }
+      end
+      writes.each(&:value)
+      assert_equal 1, repository.read.fetch("worktrees").size
+      assert_empty Dir.glob(File.join(root, "state-*.tmp"))
+    end
+  end
+
+  def test_directory_sync_tolerates_unsupported_filesystems
+    Dir.mktmpdir("brunch-state-test") do |root|
+      repository = Brunch::StateRepository.new(root)
+      File.stub(:open, ->(*_arguments) { raise Errno::EINVAL }) do
+        assert_nil repository.send(:sync_directory)
+      end
     end
   end
 

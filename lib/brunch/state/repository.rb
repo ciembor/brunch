@@ -3,6 +3,7 @@
 require "digest"
 require "fileutils"
 require "json"
+require "tempfile"
 
 module Brunch
   module State
@@ -93,18 +94,22 @@ module Brunch
 
       def write(value)
         FileUtils.mkdir_p(@root)
-        temporary_path = "#{path}.#{Process.pid}.tmp"
-        write_temporary(temporary_path, value)
-        File.rename(temporary_path, path)
-      ensure
-        FileUtils.rm_f(temporary_path) if temporary_path
+        replace_atomically(value)
+        sync_directory
       end
 
-      def write_temporary(temporary_path, value)
-        FileUtils.mkdir_p(@root)
-        File.open(temporary_path, "w", 0o600) do |file|
+      def replace_atomically(value)
+        Tempfile.create(["state-", ".tmp"], @root) do |file|
           self.class.write_and_sync(file, value)
+          file.close
+          File.rename(file.path, path)
         end
+      end
+
+      def sync_directory
+        File.open(@root, &:fsync)
+      rescue Errno::EINVAL, Errno::ENOTSUP
+        nil
       end
 
       def self.write_and_sync(file, value)
@@ -112,6 +117,8 @@ module Brunch
         file.flush
         file.fsync
       end
+
+      private :replace_atomically, :sync_directory
 
       def with_state_lock(&block)
         FileUtils.mkdir_p(@root)
