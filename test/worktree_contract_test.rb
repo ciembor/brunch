@@ -90,10 +90,10 @@ class WorktreeContractTest < Minitest::Test
 
   def test_current_worktree_entry_handles_record_without_environments
     with_repo do |cli, root|
-      id = cli.send(:worktree_identity, root)
+      id = cli.send(:git_repository).worktree_identity(root)
       record = { "path" => root, "current" => "main" }
       data = { "worktrees" => { id => record } }
-      assert_equal [record, nil], cli.send(:current_worktree_entry, data)
+      assert_equal [record, nil], cli.send(:command_router).send(:current_worktree_entry, data)
     end
   end
 
@@ -102,29 +102,31 @@ class WorktreeContractTest < Minitest::Test
       calls = []
       %i[worktree_activate worktree_stop worktree_cleanup worktree_status worktree_ports worktree_port worktree_logs
          worktree_run worktree_doctor worktree_repair worktree_remove worktree_move worktree_watch].each do |method|
-        cli.define_singleton_method(method) { |*args, **kwargs| calls << [method, args, kwargs] }
+        lifecycle_methods = %i[worktree_activate worktree_stop worktree_cleanup worktree_repair worktree_remove worktree_move]
+        target = lifecycle_methods.include?(method) ? cli.send(:environment_lifecycle) : cli.send(:command_router)
+        target.define_singleton_method(method) { |*args, **kwargs| calls << [method, args, kwargs] }
       end
-      assert_equal 0, cli.send(:worktree_command, ["worktree-event", "worktree-repaired", root])
-      assert_equal 0, cli.send(:worktree_command, ["worktree-event", "worktree-removed", root])
-      assert_equal 0, cli.send(:worktree_command, ["worktree-event", "worktree-moved", root, root])
-      assert_equal 0, cli.send(:worktree_command, ["restart"])
-      assert_equal 0, cli.send(:worktree_command, ["stop"])
-      assert_equal 0, cli.send(:worktree_command, ["cleanup"])
-      assert_equal 0, cli.send(:worktree_command, ["status"])
-      assert_equal 0, cli.send(:worktree_command, ["list"])
-      assert_equal 0, cli.send(:worktree_command, ["ports"])
-      assert_equal 0, cli.send(:worktree_command, ["watch"])
-      assert_equal 0, cli.send(:worktree_command, ["port"])
-      assert_equal 0, cli.send(:worktree_command, %w[port web 3000])
-      assert_equal 0, cli.send(:worktree_command, ["logs", "--follow"])
-      assert_equal 0, cli.send(:worktree_command, ["run", "--", "true"])
-      assert_equal 64, cli.send(:worktree_command, ["exec", "--", "true"])
-      assert_equal 0, cli.send(:worktree_command, ["doctor"])
-      assert_equal 64, cli.send(:worktree_command, ["unexpected"])
-      assert_raises(Brunch::Errors::OperationError) { cli.send(:worktree_command, %w[start another]) }
-      ref = cli.send(:worktree_ref, root).first
-      assert_equal 0, cli.send(:worktree_command, ["start", ref])
-      assert_equal 0, cli.send(:worktree_command, ["worktree-event", "worktree-created", root])
+      assert_equal 0, cli.send(:command_router).dispatch(["worktree-event", "worktree-repaired", root])
+      assert_equal 0, cli.send(:command_router).dispatch(["worktree-event", "worktree-removed", root])
+      assert_equal 0, cli.send(:command_router).dispatch(["worktree-event", "worktree-moved", root, root])
+      assert_equal 0, cli.send(:command_router).dispatch(["restart"])
+      assert_equal 0, cli.send(:command_router).dispatch(["stop"])
+      assert_equal 0, cli.send(:command_router).dispatch(["cleanup"])
+      assert_equal 0, cli.send(:command_router).dispatch(["status"])
+      assert_equal 0, cli.send(:command_router).dispatch(["list"])
+      assert_equal 0, cli.send(:command_router).dispatch(["ports"])
+      assert_equal 0, cli.send(:command_router).dispatch(["watch"])
+      assert_equal 0, cli.send(:command_router).dispatch(["port"])
+      assert_equal 0, cli.send(:command_router).dispatch(%w[port web 3000])
+      assert_equal 0, cli.send(:command_router).dispatch(["logs", "--follow"])
+      assert_equal 0, cli.send(:command_router).dispatch(["run", "--", "true"])
+      assert_equal 64, cli.send(:command_router).dispatch(["exec", "--", "true"])
+      assert_equal 0, cli.send(:command_router).dispatch(["doctor"])
+      assert_equal 64, cli.send(:command_router).dispatch(["unexpected"])
+      assert_raises(Brunch::Errors::OperationError) { cli.send(:command_router).dispatch(%w[start another]) }
+      ref = cli.send(:git_repository).worktree_ref(root).first
+      assert_equal 0, cli.send(:command_router).dispatch(["start", ref])
+      assert_equal 0, cli.send(:command_router).dispatch(["worktree-event", "worktree-created", root])
       assert_includes calls, [:worktree_activate, [root], { force: true }]
       assert_includes calls, [:worktree_repair, [root], {}]
       assert_includes calls, [:worktree_logs, [["--follow"]], {}]
@@ -134,36 +136,37 @@ class WorktreeContractTest < Minitest::Test
   def test_status_ports_logs_run_and_doctor_on_active_worktree
     with_repo do |cli, root|
       assert_equal 0, cli.start(["activate"])
-      port = cli.send(:current_worktree_entry, cli.send(:state)).first.fetch("port")
+      port = cli.send(:command_router).send(:current_worktree_entry, cli.send(:state)).first.fetch("port")
       out, = capture_io do
-        cli.send(:worktree_status)
-        cli.send(:worktree_ports)
-        cli.send(:worktree_port)
+        cli.send(:command_router).send(:worktree_status)
+        cli.send(:command_router).send(:worktree_ports)
+        cli.send(:command_router).send(:worktree_port)
       end
       assert_includes out, root
       assert_includes out, port.to_s
-      assert cli.send(:worktree_logs, ["--follow"])
-      cli.send(:worktree_run, [Gem.ruby, "-e", "File.write('proof', ENV.fetch('BRUNCH_PORT'))"])
+      assert cli.send(:command_router).send(:worktree_logs, ["--follow"])
+      cli.send(:command_router).send(:worktree_run, [Gem.ruby, "-e", "File.write('proof', ENV.fetch('BRUNCH_PORT'))"])
       assert_equal port.to_s, File.read(File.join(root, "proof"))
-      assert_raises(Brunch::Errors::OperationError) { cli.send(:worktree_run, [Gem.ruby, "-e", "exit 1"]) }
+      assert_raises(Brunch::Errors::OperationError) { cli.send(:command_router).send(:worktree_run, [Gem.ruby, "-e", "exit 1"]) }
 
       hooks = File.join(root, ".git", "hooks")
       Brunch::Hooks::EVENTS.each { |event| File.write(File.join(hooks, event), "Brunch::Hooks.dispatch\n") }
-      cli.define_singleton_method(:system) { |*_args, **_kwargs| true }
-      out, = capture_io { cli.send(:worktree_doctor) }
+      cli.send(:doctor).define_singleton_method(:system) { |*_args, **_kwargs| true }
+      out, = capture_io { cli.send(:command_router).send(:worktree_doctor) }
       assert_includes out, "OK Unique ports"
       assert_includes out, "OK Git worktree paths"
       File.write(File.join(hooks, Brunch::Hooks::EVENTS.first), "bad\n")
-      out, = capture_io { assert_raises(Brunch::Errors::OperationError) { cli.send(:worktree_doctor) } }
+      out, = capture_io { assert_raises(Brunch::Errors::OperationError) { cli.send(:command_router).send(:worktree_doctor) } }
       assert_includes out, "FAIL Brunch hooks"
     end
   end
 
   def test_worktree_reporting_without_active_environment
     with_repo do |cli, root|
-      out, = capture_io { cli.send(:worktree_status) }
+      out, = capture_io { cli.send(:command_router).send(:worktree_status) }
       [[:worktree_port], [:worktree_logs, []], [:worktree_run, ["true"]], [:worktree_stop, root]].each do |method, *arguments|
-        error = assert_raises(Brunch::CLI::OperationError) { cli.send(method, *arguments) }
+        target = method == :worktree_stop ? cli.send(:environment_lifecycle) : cli.send(:command_router)
+        error = assert_raises(Brunch::CLI::OperationError) { target.send(method, *arguments) }
         assert_includes error.message, "No Brunch environment"
       end
       assert_includes out, "No Brunch environment"
@@ -181,23 +184,23 @@ class WorktreeContractTest < Minitest::Test
 
   def test_repair_selects_move_or_activation
     with_repo do |cli, root|
-      id = cli.send(:worktree_identity, root)
+      id = cli.send(:git_repository).worktree_identity(root)
       calls = []
       current_state = { "worktrees" => { id => { "path" => "/old/path" } } }
       maintenance = cli.send(:worktree_maintenance)
       cli.send(:state_repository).define_singleton_method(:read) { current_state }
       maintenance.define_singleton_method(:worktree_move) { |*args| calls << [:move, args] }
       cli.send(:worktree_activator).define_singleton_method(:worktree_activate) { |*args| calls << [:activate, args] }
-      cli.send(:worktree_repair, root)
+      cli.send(:environment_lifecycle).worktree_repair(root)
       assert_equal [:move, ["/old/path", root]], calls.last
       current_state = { "worktrees" => { id => { "path" => root } } }
-      cli.send(:worktree_repair, root)
+      cli.send(:environment_lifecycle).worktree_repair(root)
       assert_equal [:activate, [root]], calls.last
       current_state = { "worktrees" => {} }
-      cli.send(:worktree_repair, root)
+      cli.send(:environment_lifecycle).worktree_repair(root)
       assert_equal [:activate, [root]], calls.last
       missing_parent = File.join(root, "missing", "child")
-      assert_equal missing_parent, cli.send(:canonical_worktree_path, missing_parent)
+      assert_equal missing_parent, cli.send(:git_repository).canonical_worktree_path(missing_parent)
     end
   end
 
@@ -210,10 +213,10 @@ class WorktreeContractTest < Minitest::Test
       manager.define_singleton_method(:port_available?) { |_port, **_options| true }
       manager.define_singleton_method(:start) { |_entry| true }
       Brunch::Managers.stub(:build, manager) do
-        out, = capture_io { cli.send(:worktree_activate, root) }
+        out, = capture_io { cli.send(:environment_lifecycle).worktree_activate(root) }
         assert_includes out, "Started"
       end
-      record, active = cli.send(:current_worktree_entry, cli.send(:state))
+      record, active = cli.send(:command_router).send(:current_worktree_entry, cli.send(:state))
       assert_equal root, record.fetch("path")
       assert_equal "services: {}\n", File.read(File.join(active.fetch("control"), "compose.yaml"))
     end
@@ -226,8 +229,8 @@ class WorktreeContractTest < Minitest::Test
       factory.define_singleton_method(:build) { |_configuration| manager }
       cli = Brunch::CLI.new(manager_factory: factory)
 
-      cli.send(:worktree_activate, root)
-      cli.send(:remove_branch_environments, "main")
+      cli.send(:environment_lifecycle).worktree_activate(root)
+      cli.send(:branch_reconciler).remove_branch_environments("main")
 
       assert_includes manager.events, [:start, "main"]
       assert_includes manager.events, [:remove, "main"]
@@ -256,7 +259,7 @@ class WorktreeContractTest < Minitest::Test
         YAML
       end
       Brunch::Managers.stub(:build, manager) do
-        cli.send(:worktree_activate, root)
+        cli.send(:environment_lifecycle).worktree_activate(root)
         record = cli.send(:state).fetch("worktrees").values.first
         entry = record.fetch("environments").fetch("main")
         hosts = entry.fetch("ports").map { |mapping| mapping.fetch("host") }
@@ -265,9 +268,9 @@ class WorktreeContractTest < Minitest::Test
         assert_path_exists entry.fetch("rendered_compose")
         rendered = YAML.safe_load_file(entry.fetch("rendered_compose"))
         assert_equal 8025, rendered.fetch("services").fetch("mail").fetch("ports").first.fetch("published")
-        output, = capture_io { cli.send(:worktree_port, "mail", "8025") }
+        output, = capture_io { cli.send(:command_router).send(:worktree_port, "mail", "8025") }
         assert_equal "8025\n", output
-        output, = capture_io { cli.send(:worktree_status) }
+        output, = capture_io { cli.send(:command_router).send(:worktree_status) }
         assert_includes output, "mail:8025/tcp → 127.0.0.1:8025"
       end
     end
@@ -282,9 +285,9 @@ class WorktreeContractTest < Minitest::Test
         ["services:\n  web:\n    ports:\n      - '8080:80'\n      - '8081:80'\n", nil]
       end
       Brunch::Managers.stub(:build, manager) do
-        cli.send(:worktree_activate, root)
+        cli.send(:environment_lifecycle).worktree_activate(root)
       end
-      entry = cli.send(:current_worktree_entry, cli.send(:state)).last
+      entry = cli.send(:command_router).send(:current_worktree_entry, cli.send(:state)).last
       assert_equal([8080, 8081], entry.fetch("ports").map { |mapping| mapping.fetch("host") })
       rendered = YAML.safe_load_file(entry.fetch("rendered_compose"))
       assert_equal ["8080:80", "8081:80"], rendered.fetch("services").fetch("web").fetch("ports")
@@ -409,17 +412,17 @@ class WorktreeContractTest < Minitest::Test
       manager = ManagerDouble.new
       render_result = [nil, "broken"]
       manager.define_singleton_method(:render_compose) { |_entry| render_result }
-      error = assert_raises(Brunch::Errors::OperationError) { cli.send(:render_compose_ports, root, entry, manager) }
+      error = assert_raises(Brunch::Errors::OperationError) { cli.send(:compose_renderer).render(root, entry, manager) }
       assert_includes error.message, "Could not render compose.yaml"
       render_result = ["not: [yaml", nil]
-      assert_raises(Brunch::CLI::ConfigurationError) { cli.send(:render_compose_ports, root, entry, manager) }
+      assert_raises(Brunch::CLI::ConfigurationError) { cli.send(:compose_renderer).render(root, entry, manager) }
       port_entry = entry.merge("ports" => [{ "service" => "mail", "target" => 8025, "protocol" => "tcp", "host" => 8025 }])
       assert_equal "mail:8025/tcp→8025", Brunch::PortDescription.label(port_entry)
-      id = cli.send(:worktree_identity, root)
-      cli.send(:with_state_lock) do |data|
+      id = cli.send(:git_repository).worktree_identity(root)
+      cli.send(:state_repository).with_state_lock do |data|
         data["worktrees"][id] = { "path" => root, "current" => "main", "environments" => { "main" => port_entry } }
       end
-      error = assert_raises(Brunch::CLI::OperationError) { cli.send(:worktree_port, "missing", "1") }
+      error = assert_raises(Brunch::CLI::OperationError) { cli.send(:command_router).send(:worktree_port, "missing", "1") }
       assert_includes error.message, "No published port"
     end
   end
@@ -430,9 +433,9 @@ class WorktreeContractTest < Minitest::Test
                 "snapshot" => root, "port" => 3000, "ref" => "main" }
       manager = ManagerDouble.new
       manager.define_singleton_method(:render_compose) { |_entry| ["services:\n  worker:\n    image: busybox\n", nil] }
-      id = cli.send(:worktree_identity, root)
-      cli.send(:with_state_lock) { |data| data["worktrees"][id] = { "path" => root, "port" => 3000, "environments" => {} } }
-      rendered = cli.send(:render_compose_ports, root, entry, manager)
+      id = cli.send(:git_repository).worktree_identity(root)
+      cli.send(:state_repository).with_state_lock { |data| data["worktrees"][id] = { "path" => root, "port" => 3000, "environments" => {} } }
+      rendered = cli.send(:compose_renderer).render(root, entry, manager)
       assert_empty rendered.fetch("ports")
       assert_equal 3000, rendered.fetch("port")
     end
@@ -441,13 +444,13 @@ class WorktreeContractTest < Minitest::Test
   def test_worktree_event_ignores_absent_directories_and_activates_existing_ones
     with_repo do |cli, root|
       calls = []
-      cli.define_singleton_method(:worktree_activate) { |*_args| calls << :activate }
-      cli.define_singleton_method(:worktree_repair) { |*_args| calls << :repair }
+      cli.send(:environment_lifecycle).define_singleton_method(:worktree_activate) { |*_args| calls << :activate }
+      cli.send(:environment_lifecycle).define_singleton_method(:worktree_repair) { |*_args| calls << :repair }
       missing = File.join(root, "missing")
-      assert_equal 0, cli.send(:worktree_command, ["worktree-event", "worktree-created", missing])
-      assert_equal 0, cli.send(:worktree_command, ["worktree-event", "worktree-repaired", missing])
-      assert_equal 0, cli.send(:worktree_command, ["worktree-event", "worktree-created", root])
-      assert_equal 0, cli.send(:worktree_command, ["worktree-event", "worktree-repaired", root])
+      assert_equal 0, cli.send(:command_router).dispatch(["worktree-event", "worktree-created", missing])
+      assert_equal 0, cli.send(:command_router).dispatch(["worktree-event", "worktree-repaired", missing])
+      assert_equal 0, cli.send(:command_router).dispatch(["worktree-event", "worktree-created", root])
+      assert_equal 0, cli.send(:command_router).dispatch(["worktree-event", "worktree-repaired", root])
       assert_equal %i[activate repair], calls
     end
   end
@@ -456,16 +459,16 @@ class WorktreeContractTest < Minitest::Test
     Dir.mktmpdir("brunch-unborn-worktree") do |directory|
       root = File.realpath(directory)
       cli = Brunch::CLI.new
-      assert_raises(Brunch::Errors::OperationError) { cli.send(:worktree_identity, root) }
+      assert_raises(Brunch::Errors::OperationError) { cli.send(:git_repository).worktree_identity(root) }
       assert system("git", "-C", root, "init", "--quiet", out: File::NULL)
-      assert_raises(Brunch::Errors::OperationError) { cli.send(:worktree_ref, root) }
+      assert_raises(Brunch::Errors::OperationError) { cli.send(:git_repository).worktree_ref(root) }
     end
   end
 
   def test_detached_head_has_stable_ref_and_port_search_skips_reserved_ports
     with_repo do |cli, root|
       assert system("git", "-C", root, "checkout", "--detach", "--quiet", out: File::NULL)
-      ref, head = cli.send(:worktree_ref, root)
+      ref, head = cli.send(:git_repository).worktree_ref(root)
       assert_equal "detached-#{head[0, 12]}", ref
       manager = ManagerDouble.new
       data = { "worktrees" => { "existing" => { "port" => 30_000 }, "other" => { "port" => 30_001 } } }
@@ -480,13 +483,13 @@ class WorktreeContractTest < Minitest::Test
       File.write(File.join(root, "brunch.yml"), "manager: docker_compose\n")
       manager.available = false
       Brunch::Managers.stub(:build, manager) do
-        assert_raises(Brunch::Errors::OperationError) { cli.send(:worktree_activate, root) }
+        assert_raises(Brunch::Errors::OperationError) { cli.send(:environment_lifecycle).worktree_activate(root) }
       end
       manager = Brunch::Managers::DockerCompose.new({})
       manager.define_singleton_method(:available?) { true }
       manager.define_singleton_method(:port_available?) { |_port, **_options| true }
       Brunch::Managers.stub(:build, manager) do
-        assert_raises(Brunch::Errors::OperationError) { cli.send(:worktree_activate, root) }
+        assert_raises(Brunch::Errors::OperationError) { cli.send(:environment_lifecycle).worktree_activate(root) }
       end
       assert_empty(cli.send(:state).fetch("worktrees").values.flat_map { |record| record.fetch("environments").values })
     end
@@ -497,17 +500,17 @@ class WorktreeContractTest < Minitest::Test
       manager = ManagerDouble.new
       Brunch::Managers.stub(:build, manager) do
         manager.create_result = false
-        assert_raises(Brunch::Errors::OperationError) { cli.send(:worktree_activate, root) }
-        _record, entry = cli.send(:current_worktree_entry, cli.send(:state))
+        assert_raises(Brunch::Errors::OperationError) { cli.send(:environment_lifecycle).worktree_activate(root) }
+        _record, entry = cli.send(:command_router).send(:current_worktree_entry, cli.send(:state))
         assert_equal "starting", entry.fetch("status")
 
         manager.create_result = true
         manager.start_result = false
-        assert_raises(Brunch::Errors::OperationError) { cli.send(:worktree_activate, root) }
+        assert_raises(Brunch::Errors::OperationError) { cli.send(:environment_lifecycle).worktree_activate(root) }
         manager.start_result = true
-        out, = capture_io { cli.send(:worktree_activate, root) }
+        out, = capture_io { cli.send(:environment_lifecycle).worktree_activate(root) }
         assert_includes out, "Started"
-        _record, entry = cli.send(:current_worktree_entry, cli.send(:state))
+        _record, entry = cli.send(:command_router).send(:current_worktree_entry, cli.send(:state))
         assert_equal "running", entry.fetch("status")
         assert_includes manager.events, [:reset, "main"]
       end
@@ -516,15 +519,15 @@ class WorktreeContractTest < Minitest::Test
 
   def test_remove_tolerates_record_disappearing_before_worktree_lock
     with_repo do |cli, root|
-      cli.send(:worktree_activate, root)
+      cli.send(:environment_lifecycle).worktree_activate(root)
       repository = cli.send(:state_repository)
       original_lock = repository.method(:with_worktree_lock)
       repository.define_singleton_method(:with_worktree_lock) do |id, &block|
-        cli.send(:with_state_lock) { |data| data.fetch("worktrees").delete(id) }
+        cli.send(:state_repository).with_state_lock { |data| data.fetch("worktrees").delete(id) }
         original_lock.call(id, &block)
       end
 
-      cli.send(:worktree_remove, root)
+      cli.send(:environment_lifecycle).worktree_remove(root)
       assert_empty cli.send(:state).fetch("worktrees")
     end
   end
@@ -533,31 +536,31 @@ class WorktreeContractTest < Minitest::Test
     with_repo do |cli, root|
       manager = ManagerDouble.new
       Brunch::Managers.stub(:build, manager) do
-        cli.send(:worktree_activate, root)
+        cli.send(:environment_lifecycle).worktree_activate(root)
         assert system("git", "-C", root, "switch", "--quiet", "-c", "feature")
-        cli.send(:worktree_activate, root)
+        cli.send(:environment_lifecycle).worktree_activate(root)
         assert system("git", "-C", root, "switch", "--quiet", "main")
-        out, = capture_io { cli.send(:worktree_activate, root) }
+        out, = capture_io { cli.send(:environment_lifecycle).worktree_activate(root) }
 
         assert_includes out, "Resumed main"
         assert_includes manager.events, [:resume, "main"]
         refute_includes manager.events, [:reset, "main"]
-        assert_equal "running", cli.send(:current_worktree_entry, cli.send(:state)).last.fetch("status")
+        assert_equal "running", cli.send(:command_router).send(:current_worktree_entry, cli.send(:state)).last.fetch("status")
 
-        cli.send(:worktree_stop, root)
+        cli.send(:environment_lifecycle).worktree_stop(root)
         manager.resume_result = false
-        out, error = capture_io { cli.send(:worktree_activate, root) }
+        out, error = capture_io { cli.send(:environment_lifecycle).worktree_activate(root) }
         assert_includes error, "Could not resume main; recreating its environment."
         assert_includes out, "Started main"
         assert_includes manager.events, [:reset, "main"]
-        assert_equal "running", cli.send(:current_worktree_entry, cli.send(:state)).last.fetch("status")
+        assert_equal "running", cli.send(:command_router).send(:current_worktree_entry, cli.send(:state)).last.fetch("status")
         manager.resume_result = true
-        cli.send(:worktree_activate, root)
-        assert_equal "running", cli.send(:current_worktree_entry, cli.send(:state)).last.fetch("status")
+        cli.send(:environment_lifecycle).worktree_activate(root)
+        assert_equal "running", cli.send(:command_router).send(:current_worktree_entry, cli.send(:state)).last.fetch("status")
 
         manager.status_result = "stopped"
         resumes_before = manager.events.count { |event| event == [:resume, "main"] }
-        cli.send(:worktree_activate, root)
+        cli.send(:environment_lifecycle).worktree_activate(root)
         resumes_after = manager.events.count { |event| event == [:resume, "main"] }
         assert_equal resumes_before + 1, resumes_after
       end
@@ -568,11 +571,11 @@ class WorktreeContractTest < Minitest::Test
     with_repo do |cli, root|
       manager = ManagerDouble.new
       Brunch::Managers.stub(:build, manager) do
-        cli.send(:worktree_activate, root)
+        cli.send(:environment_lifecycle).worktree_activate(root)
         assert system("git", "switch", "--quiet", "-c", "feature")
-        cli.send(:worktree_activate, root)
+        cli.send(:environment_lifecycle).worktree_activate(root)
         assert system("git", "switch", "--quiet", "main")
-        cli.send(:worktree_activate, root)
+        cli.send(:environment_lifecycle).worktree_activate(root)
 
         old_oid = cli.send(:git_output, "rev-parse", "feature")
         assert system("git", "branch", "-m", "feature", "renamed")
@@ -601,7 +604,7 @@ class WorktreeContractTest < Minitest::Test
     with_repo do |cli, root|
       manager = ManagerDouble.new
       Brunch::Managers.stub(:build, manager) do
-        cli.send(:worktree_activate, root)
+        cli.send(:environment_lifecycle).worktree_activate(root)
         oid = cli.send(:git_output, "rev-parse", "main")
         cli.start(["branch-deleted", "main", oid])
         cli.start(["status"])
@@ -611,7 +614,7 @@ class WorktreeContractTest < Minitest::Test
         cli.start(["branch-deleted", "main", oid])
         failed = Struct.new(:success?).new(false)
         Open3.stub(:capture2, ["", failed]) do
-          assert_raises(Brunch::Errors::OperationError) { cli.send(:local_branch_refs) }
+          assert_raises(Brunch::Errors::OperationError) { cli.send(:branch_reconciler).local_branch_refs }
         end
       end
     end
@@ -621,10 +624,10 @@ class WorktreeContractTest < Minitest::Test
     with_repo do |cli, root|
       manager = ManagerDouble.new
       Brunch::Managers.stub(:build, manager) do
-        cli.send(:worktree_activate, root)
+        cli.send(:environment_lifecycle).worktree_activate(root)
         oid = cli.send(:git_output, "rev-parse", "main")
         pending = { "oid" => oid, "git" => { "pid" => 123, "started" => "original" }, "token" => "current" }
-        cli.send(:with_state_lock) { |data| data["deleted_branches"] = { "main" => pending } }
+        cli.send(:state_repository).with_state_lock { |data| data["deleted_branches"] = { "main" => pending } }
 
         cli.start(%w[branch-settled main stale])
         assert_equal pending, cli.send(:state).fetch("deleted_branches").fetch("main")
@@ -650,13 +653,13 @@ class WorktreeContractTest < Minitest::Test
   def test_branch_settlement_keeps_newer_pending_event
     with_repo do |cli, root|
       Brunch::Managers.stub(:build, ManagerDouble.new) do
-        cli.send(:worktree_activate, root)
-        cli.send(:with_state_lock) { |data| data["deleted_branches"] = { "main" => "old-oid" } }
+        cli.send(:environment_lifecycle).worktree_activate(root)
+        cli.send(:state_repository).with_state_lock { |data| data["deleted_branches"] = { "main" => "old-oid" } }
         cli.send(:git_repository).define_singleton_method(:local_branch_refs) do
-          cli.send(:with_state_lock) { |data| data.fetch("deleted_branches")["main"] = "new-oid" }
+          cli.send(:state_repository).with_state_lock { |data| data.fetch("deleted_branches")["main"] = "new-oid" }
           ["refs/heads/main"]
         end
-        cli.send(:settle_deleted_branch, "main")
+        cli.send(:branch_reconciler).settle_deleted_branch("main")
         assert_equal "new-oid", cli.send(:state).fetch("deleted_branches").fetch("main")
       end
     end
@@ -665,12 +668,12 @@ class WorktreeContractTest < Minitest::Test
   def test_worker_rechecks_pending_event_after_git_exits
     with_repo do |cli, root|
       Brunch::Managers.stub(:build, ManagerDouble.new) do
-        cli.send(:worktree_activate, root)
+        cli.send(:environment_lifecycle).worktree_activate(root)
         pending = { "oid" => "oid", "git" => { "pid" => 123, "started" => "original" }, "token" => "current" }
         [nil, pending.merge("token" => "replacement")].each do |replacement|
-          cli.send(:with_state_lock) { |data| (data["deleted_branches"] ||= {})["main"] = pending }
+          cli.send(:state_repository).with_state_lock { |data| (data["deleted_branches"] ||= {})["main"] = pending }
           Brunch::BranchSettlement.stub(:wait_for, lambda { |_identity|
-            cli.send(:with_state_lock) do |data|
+            cli.send(:state_repository).with_state_lock do |data|
               if replacement
                 data.fetch("deleted_branches")["main"] = replacement
               else
@@ -693,7 +696,7 @@ class WorktreeContractTest < Minitest::Test
         previous = ENV.fetch("BRUNCH_BRANCH_DELETION_HOOK", nil)
         ENV["BRUNCH_BRANCH_DELETION_HOOK"] = "1"
         begin
-          cli.send(:worktree_activate, root)
+          cli.send(:environment_lifecycle).worktree_activate(root)
           identity = { "pid" => 123, "started" => "original" }
           Brunch::BranchSettlement.stub(:git_ancestor, identity) do
             Brunch::BranchSettlement.stub(:spawn_worker, ->(*_args) { raise Errno::EAGAIN }) do
@@ -721,9 +724,9 @@ class WorktreeContractTest < Minitest::Test
     with_repo do |cli, root|
       manager = ManagerDouble.new
       Brunch::Managers.stub(:build, manager) do
-        cli.send(:worktree_activate, root)
+        cli.send(:environment_lifecycle).worktree_activate(root)
         oid = cli.send(:git_output, "rev-parse", "main")
-        cli.send(:rename_branch_environments, "main", "old")
+        cli.send(:branch_reconciler).rename_branch_environments("main", "old")
         cli.start(["branch-deleted", "old", oid])
 
         without_reflog { cli.start(["status"]) }
@@ -737,8 +740,8 @@ class WorktreeContractTest < Minitest::Test
     with_repo do |cli, root|
       manager = ManagerDouble.new
       Brunch::Managers.stub(:build, manager) do
-        cli.send(:worktree_activate, root)
-        cli.send(:rename_branch_environments, "main", "old")
+        cli.send(:environment_lifecycle).worktree_activate(root)
+        cli.send(:branch_reconciler).rename_branch_environments("main", "old")
         without_reflog { cli.start(["status"]) }
 
         environments = cli.send(:state).fetch("worktrees").values.first.fetch("environments")
@@ -752,11 +755,11 @@ class WorktreeContractTest < Minitest::Test
     with_repo do |cli, root|
       manager = ManagerDouble.new
       Brunch::Managers.stub(:build, manager) do
-        cli.send(:worktree_activate, root)
+        cli.send(:environment_lifecycle).worktree_activate(root)
         assert system("git", "switch", "--quiet", "-c", "feature")
-        cli.send(:worktree_activate, root)
+        cli.send(:environment_lifecycle).worktree_activate(root)
         assert system("git", "switch", "--quiet", "main")
-        cli.send(:worktree_activate, root)
+        cli.send(:environment_lifecycle).worktree_activate(root)
         assert system("git", "branch", "-D", "feature", out: File::NULL)
 
         cli.start(["status"])
@@ -771,11 +774,11 @@ class WorktreeContractTest < Minitest::Test
     with_repo do |cli, root|
       manager = ManagerDouble.new
       Brunch::Managers.stub(:build, manager) do
-        cli.send(:worktree_activate, root)
+        cli.send(:environment_lifecycle).worktree_activate(root)
         assert system("git", "switch", "--quiet", "-c", "feature")
-        cli.send(:worktree_activate, root)
+        cli.send(:environment_lifecycle).worktree_activate(root)
         assert system("git", "switch", "--quiet", "main")
-        cli.send(:worktree_activate, root)
+        cli.send(:environment_lifecycle).worktree_activate(root)
         assert system("git", "branch", "-m", "feature", "renamed")
 
         cli.start(["status"])
@@ -791,11 +794,11 @@ class WorktreeContractTest < Minitest::Test
     with_repo do |cli, root|
       manager = ManagerDouble.new
       Brunch::Managers.stub(:build, manager) do
-        cli.send(:worktree_activate, root)
+        cli.send(:environment_lifecycle).worktree_activate(root)
         assert system("git", "-C", root, "switch", "--quiet", "-c", "source")
-        cli.send(:worktree_activate, root)
+        cli.send(:environment_lifecycle).worktree_activate(root)
         assert system("git", "-C", root, "switch", "--quiet", "-c", "target")
-        cli.send(:worktree_activate, root)
+        cli.send(:environment_lifecycle).worktree_activate(root)
         assert system("git", "-C", root, "switch", "--quiet", "main")
 
         assert system("git", "-C", root, "branch", "-M", "source", "target")
@@ -813,7 +816,7 @@ class WorktreeContractTest < Minitest::Test
     with_repo do |cli, root|
       assert system("git", "checkout", "--detach", "--quiet", out: File::NULL)
       Brunch::Managers.stub(:build, ManagerDouble.new) do
-        cli.send(:worktree_activate, root)
+        cli.send(:environment_lifecycle).worktree_activate(root)
         cli.start(["status"])
         ref = cli.send(:state).fetch("worktrees").values.first.fetch("environments").keys.first
         assert ref.start_with?("detached-")
@@ -827,13 +830,13 @@ class WorktreeContractTest < Minitest::Test
       Brunch::Managers.stub(:build, manager) do
         cli.start(%w[branch-deleted untracked oid])
         assert_empty cli.send(:state).fetch("deleted_branches", {})
-        cli.send(:worktree_activate, root)
-        cli.send(:remove_branch_environments, "other")
+        cli.send(:environment_lifecycle).worktree_activate(root)
+        cli.send(:branch_reconciler).remove_branch_environments("other")
         manager.remove_result = false
-        assert_raises(Brunch::Errors::OperationError) { cli.send(:remove_branch_environments, "main") }
+        assert_raises(Brunch::Errors::OperationError) { cli.send(:branch_reconciler).remove_branch_environments("main") }
         assert cli.send(:state).fetch("worktrees").values.first.fetch("environments").key?("main")
         manager.remove_result = true
-        cli.send(:remove_branch_environments, "main")
+        cli.send(:branch_reconciler).remove_branch_environments("main")
         assert_empty cli.send(:state).fetch("worktrees")
       end
     end
@@ -843,7 +846,7 @@ class WorktreeContractTest < Minitest::Test
     [[:rename_branch_environments, %w[main renamed]], [:remove_branch_environments, ["main"]]].each do |method, arguments|
       with_repo do |cli, root|
         Brunch::Managers.stub(:build, ManagerDouble.new) do
-          cli.send(:worktree_activate, root)
+          cli.send(:environment_lifecycle).worktree_activate(root)
           repository = cli.send(:state_repository)
           cli.send(:branch_reconciler).send(:environment_store).define_singleton_method(:with_worktree_lock) do |_id, &operation|
             data = repository.read
@@ -851,7 +854,7 @@ class WorktreeContractTest < Minitest::Test
             repository.write(data)
             operation.call
           end
-          cli.send(method, *arguments)
+          cli.send(:branch_reconciler).send(method, *arguments)
           assert_empty cli.send(:state).fetch("worktrees")
         end
       end
@@ -862,8 +865,8 @@ class WorktreeContractTest < Minitest::Test
     with_repo do |cli, root|
       manager = ManagerDouble.new
       Brunch::Managers.stub(:build, manager) do
-        cli.send(:worktree_activate, root)
-        cli.send(:rename_branch_environments, "main", "renamed")
+        cli.send(:environment_lifecycle).worktree_activate(root)
+        cli.send(:branch_reconciler).rename_branch_environments("main", "renamed")
         record = cli.send(:state).fetch("worktrees").values.first
         assert_equal "renamed", record.fetch("current")
         assert_equal "renamed", record.fetch("environments").fetch("renamed").fetch("ref")
@@ -872,7 +875,7 @@ class WorktreeContractTest < Minitest::Test
         record = data.fetch("worktrees").values.first
         record.fetch("environments")["main"] = record.fetch("environments").fetch("renamed").dup
         cli.send(:state_repository).write(data)
-        cli.send(:rename_branch_environments, "renamed", "main")
+        cli.send(:branch_reconciler).rename_branch_environments("renamed", "main")
         record = cli.send(:state).fetch("worktrees").values.first
         assert record.fetch("environments").key?("renamed")
         assert record.fetch("environments").key?("main")
@@ -884,8 +887,8 @@ class WorktreeContractTest < Minitest::Test
     with_repo do |cli, root|
       manager = ManagerDouble.new
       Brunch::Managers.stub(:build, manager) do
-        cli.send(:worktree_activate, root)
-        cli.send(:rename_branch_environments, "missing", "main", replace_existing: true)
+        cli.send(:environment_lifecycle).worktree_activate(root)
+        cli.send(:branch_reconciler).rename_branch_environments("missing", "main", replace_existing: true)
         assert cli.send(:state).fetch("worktrees").values.first.fetch("environments").key?("main")
         refute_includes manager.events, [:remove, "main"]
       end
@@ -896,14 +899,14 @@ class WorktreeContractTest < Minitest::Test
     with_repo do |cli, root|
       manager = ManagerDouble.new
       Brunch::Managers.stub(:build, manager) do
-        cli.send(:worktree_activate, root)
-        cli.send(:rename_branch_environments, "main", "source")
+        cli.send(:environment_lifecycle).worktree_activate(root)
+        cli.send(:branch_reconciler).rename_branch_environments("main", "source")
         data = cli.send(:state)
         record = data.fetch("worktrees").values.first
         record.fetch("environments")["target"] = record.fetch("environments").fetch("source").merge("ref" => "target")
         cli.send(:state_repository).write(data)
 
-        cli.send(:rename_branch_environments, "source", "target", replace_existing: true)
+        cli.send(:branch_reconciler).rename_branch_environments("source", "target", replace_existing: true)
 
         environments = cli.send(:state).fetch("worktrees").values.first.fetch("environments")
         assert_equal "target", environments.fetch("target").fetch("ref")
@@ -917,28 +920,28 @@ class WorktreeContractTest < Minitest::Test
     with_repo do |cli, root|
       manager = ManagerDouble.new
       Brunch::Managers.stub(:build, manager) do
-        cli.send(:worktree_activate, root)
+        cli.send(:environment_lifecycle).worktree_activate(root)
         manager.stop_result = false
-        assert_raises(Brunch::Errors::OperationError) { cli.send(:worktree_stop, root) }
-        assert_equal "running", cli.send(:current_worktree_entry, cli.send(:state)).last.fetch("status")
+        assert_raises(Brunch::Errors::OperationError) { cli.send(:environment_lifecycle).worktree_stop(root) }
+        assert_equal "running", cli.send(:command_router).send(:current_worktree_entry, cli.send(:state)).last.fetch("status")
         assert system("git", "-C", root, "switch", "--quiet", "-c", "feature")
-        assert_raises(Brunch::Errors::OperationError) { cli.send(:worktree_activate, root) }
-        assert_equal "main", cli.send(:current_worktree_entry, cli.send(:state)).last.fetch("ref")
+        assert_raises(Brunch::Errors::OperationError) { cli.send(:environment_lifecycle).worktree_activate(root) }
+        assert_equal "main", cli.send(:command_router).send(:current_worktree_entry, cli.send(:state)).last.fetch("ref")
 
         assert system("git", "-C", root, "switch", "--quiet", "main")
         manager.stop_result = true
         manager.reset_result = false
-        assert_raises(Brunch::Errors::OperationError) { cli.send(:worktree_activate, root, force: true) }
+        assert_raises(Brunch::Errors::OperationError) { cli.send(:environment_lifecycle).worktree_activate(root, force: true) }
         manager.reset_result = true
 
         manager.remove_result = false
-        assert_raises(Brunch::Errors::OperationError) { cli.send(:worktree_remove, root) }
-        assert cli.send(:state).fetch("worktrees").key?(cli.send(:worktree_identity, root))
+        assert_raises(Brunch::Errors::OperationError) { cli.send(:environment_lifecycle).worktree_remove(root) }
+        assert cli.send(:state).fetch("worktrees").key?(cli.send(:git_repository).worktree_identity(root))
 
         new_path = File.join(root, "moved")
         Dir.mkdir(new_path)
         manager.stop_result = false
-        assert_raises(Brunch::Errors::OperationError) { cli.send(:worktree_move, root, new_path) }
+        assert_raises(Brunch::Errors::OperationError) { cli.send(:environment_lifecycle).worktree_move(root, new_path) }
         assert_equal root, cli.send(:state).fetch("worktrees").values.first.fetch("path")
       end
     end
@@ -948,38 +951,38 @@ class WorktreeContractTest < Minitest::Test
     with_repo do |cli, root|
       configuration = File.join(root, "brunch.yml")
       File.write(configuration, File.read(configuration).sub('stop: "true"', 'stop: "false"'))
-      cli.send(:worktree_activate, root)
-      before = cli.send(:current_worktree_entry, cli.send(:state)).last
+      cli.send(:environment_lifecycle).worktree_activate(root)
+      before = cli.send(:command_router).send(:current_worktree_entry, cli.send(:state)).last
       control = before.fetch("control")
 
-      assert_raises(Brunch::Errors::OperationError) { cli.send(:worktree_activate, root, force: true) }
+      assert_raises(Brunch::Errors::OperationError) { cli.send(:environment_lifecycle).worktree_activate(root, force: true) }
       assert_path_exists control
-      assert_equal before, cli.send(:current_worktree_entry, cli.send(:state)).last
+      assert_equal before, cli.send(:command_router).send(:current_worktree_entry, cli.send(:state)).last
 
-      assert_raises(Brunch::Errors::OperationError) { cli.send(:worktree_remove, root) }
+      assert_raises(Brunch::Errors::OperationError) { cli.send(:environment_lifecycle).worktree_remove(root) }
       assert_path_exists control
-      assert_equal before, cli.send(:current_worktree_entry, cli.send(:state)).last
+      assert_equal before, cli.send(:command_router).send(:current_worktree_entry, cli.send(:state)).last
     end
   end
 
   def test_local_process_resume_persists_new_pid_and_stops_that_process
     with_repo do |cli, root|
       File.write(File.join(root, "brunch.yml"), "manager: local_process\ncommand: sleep 30\n")
-      cli.send(:worktree_activate, root)
-      first = cli.send(:current_worktree_entry, cli.send(:state)).last
+      cli.send(:environment_lifecycle).worktree_activate(root)
+      first = cli.send(:command_router).send(:current_worktree_entry, cli.send(:state)).last
       first_pid = first.fetch("pid")
       assert_equal "running", first.fetch("status")
 
-      cli.send(:worktree_stop, root)
-      cli.send(:worktree_activate, root)
-      resumed = cli.send(:current_worktree_entry, cli.send(:state)).last
+      cli.send(:environment_lifecycle).worktree_stop(root)
+      cli.send(:environment_lifecycle).worktree_activate(root)
+      resumed = cli.send(:command_router).send(:current_worktree_entry, cli.send(:state)).last
       resumed_pid = resumed.fetch("pid")
       refute_equal first_pid, resumed_pid
       assert_equal "running", resumed.fetch("status")
       assert_equal "running", Brunch::Managers::LocalProcess.new(resumed.fetch("configuration")).status(resumed)
 
-      cli.send(:worktree_stop, root)
-      stopped = cli.send(:current_worktree_entry, cli.send(:state)).last
+      cli.send(:environment_lifecycle).worktree_stop(root)
+      stopped = cli.send(:command_router).send(:current_worktree_entry, cli.send(:state)).last
       assert_equal "stopped", stopped.fetch("status")
       refute Brunch::Managers::LocalProcess.new(stopped.fetch("configuration")).healthy?(stopped)
     ensure
@@ -992,14 +995,14 @@ class WorktreeContractTest < Minitest::Test
   def test_legacy_local_process_state_does_not_start_a_duplicate_process
     with_repo do |cli, root|
       File.write(File.join(root, "brunch.yml"), "manager: local_process\ncommand: sleep 30\n")
-      cli.send(:worktree_activate, root)
-      original = cli.send(:current_worktree_entry, cli.send(:state)).last
-      cli.send(:with_state_lock) do |data|
-        cli.send(:current_worktree_entry, data).last.delete("process_started")
+      cli.send(:environment_lifecycle).worktree_activate(root)
+      original = cli.send(:command_router).send(:current_worktree_entry, cli.send(:state)).last
+      cli.send(:state_repository).with_state_lock do |data|
+        cli.send(:command_router).send(:current_worktree_entry, data).last.delete("process_started")
       end
 
-      cli.send(:worktree_activate, root)
-      legacy = cli.send(:current_worktree_entry, cli.send(:state)).last
+      cli.send(:environment_lifecycle).worktree_activate(root)
+      legacy = cli.send(:command_router).send(:current_worktree_entry, cli.send(:state)).last
       assert_equal original.fetch("pid"), legacy.fetch("pid")
       assert_equal "unknown", Brunch::Managers::LocalProcess.new(legacy.fetch("configuration")).status(legacy)
     ensure
@@ -1011,18 +1014,18 @@ class WorktreeContractTest < Minitest::Test
     with_repo do |cli, root|
       failure = Struct.new(:success?).new(false)
       Open3.stub(:capture2, ["", failure]) do
-        assert_raises(Brunch::Errors::OperationError) { cli.send(:worktree_paths) }
+        assert_raises(Brunch::Errors::OperationError) { cli.send(:git_repository).worktree_paths }
       end
       manager = ManagerDouble.new
       Brunch::Managers.stub(:build, manager) do
-        cli.send(:worktree_activate, root)
+        cli.send(:environment_lifecycle).worktree_activate(root)
         data = cli.send(:state)
         stale = File.join(root, "removed-worktree")
-        record = data.fetch("worktrees").delete(cli.send(:worktree_identity, root))
+        record = data.fetch("worktrees").delete(cli.send(:git_repository).worktree_identity(root))
         record["path"] = stale
         data.fetch("worktrees")["stale-id"] = record
         cli.send(:state_repository).write(data)
-        out, = capture_io { cli.send(:worktree_cleanup) }
+        out, = capture_io { cli.send(:environment_lifecycle).worktree_cleanup }
         assert_includes out, "Removed Brunch environments"
         assert_empty cli.send(:state).fetch("worktrees")
       end
@@ -1033,14 +1036,14 @@ class WorktreeContractTest < Minitest::Test
     with_repo do |cli, root|
       missing = File.join(root, "gone")
       cli.send(:git_repository).define_singleton_method(:worktree_paths) { [root, missing] }
-      cli.send(:worktree_cleanup)
+      cli.send(:environment_lifecycle).worktree_cleanup
       assert_empty cli.send(:state).fetch("worktrees", {})
     end
   end
 
   def test_ports_group_worktrees_and_dim_stopped_branches
     with_repo do |cli, root|
-      id = cli.send(:worktree_identity, root)
+      id = cli.send(:git_repository).worktree_identity(root)
       other = File.join(root, "other")
       data = { "worktrees" => {
         id => { "path" => root, "current" => "main", "port" => 3000,
@@ -1051,9 +1054,9 @@ class WorktreeContractTest < Minitest::Test
         "empty" => { "path" => File.join(root, "empty"), "current" => nil, "port" => 3002,
                      "environments" => {} }
       } }
-      cli.define_singleton_method(:state) { data }
+      cli.send(:state_repository).define_singleton_method(:read) { data }
       out, = Brunch::TerminalColor.stub(:color, ->(text, code) { "<#{code}>#{text}</#{code}>" }) do
-        capture_io { cli.send(:worktree_ports) }
+        capture_io { cli.send(:command_router).send(:worktree_ports) }
       end
       assert_equal <<~OUTPUT, out
         <32>● #{root}</32>
@@ -1067,12 +1070,12 @@ class WorktreeContractTest < Minitest::Test
 
   def test_ports_dim_stopped_current_branch
     with_repo do |cli, root|
-      id = cli.send(:worktree_identity, root)
+      id = cli.send(:git_repository).worktree_identity(root)
       data = { "worktrees" => { id => { "path" => root, "current" => "main",
                                         "environments" => { "main" => { "port" => 3000, "status" => "stopped" } } } } }
-      cli.define_singleton_method(:state) { data }
+      cli.send(:state_repository).define_singleton_method(:read) { data }
       out, = Brunch::TerminalColor.stub(:color, ->(text, code) { "<#{code}>#{text}</#{code}>" }) do
-        capture_io { cli.send(:worktree_ports) }
+        capture_io { cli.send(:command_router).send(:worktree_ports) }
       end
       assert_equal "<32>● #{root}</32>\n<90>  └─ ○ main  3000</90>\n", out
     end
@@ -1080,19 +1083,19 @@ class WorktreeContractTest < Minitest::Test
 
   def test_watch_refreshes_the_list_until_interrupted
     with_repo do |cli, root|
-      id = cli.send(:worktree_identity, root)
-      cli.define_singleton_method(:state) do
+      id = cli.send(:git_repository).worktree_identity(root)
+      cli.send(:state_repository).define_singleton_method(:read) do
         { "worktrees" => {
           id => { "path" => root, "current" => "main",
                   "environments" => { "main" => { "port" => 3000, "status" => "running" } } }
         } }
       end
-      cli.define_singleton_method(:sleep) { |_seconds| raise Interrupt }
+      cli.send(:command_router).define_singleton_method(:sleep) { |_seconds| raise Interrupt }
       output = StringIO.new
       output.define_singleton_method(:tty?) { true }
       previous_stdout = $stdout
       $stdout = output
-      cli.send(:worktree_watch)
+      cli.send(:command_router).send(:worktree_watch)
 
       assert_includes output.string, "\e[2J\e[H"
       assert_includes output.string, "● main"
@@ -1109,7 +1112,7 @@ class WorktreeContractTest < Minitest::Test
       previous_stdout = $stdout
       $stdout = output
 
-      error = assert_raises(Brunch::CLI::OperationError) { cli.send(:worktree_watch) }
+      error = assert_raises(Brunch::CLI::OperationError) { cli.send(:command_router).send(:worktree_watch) }
       assert_equal "brunch watch requires an interactive terminal.", error.message
     ensure
       $stdout = previous_stdout

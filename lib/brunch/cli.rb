@@ -4,8 +4,6 @@ module Brunch
   # The remaining command methods move to CommandRouter in the next stage.
   # :reek:TooManyMethods
   class CLI
-    include WorktreeMode
-
     PORT_RANGE = Configuration::PORT_RANGE
     CONFIGURATION_KEYS = Configuration::CONFIGURATION_KEYS
     COMMAND_KEYS = Configuration::COMMAND_KEYS
@@ -49,11 +47,28 @@ module Brunch
     def reconcile_before_command(arguments)
       return if %w[branch-deleted branch-settled].include?(arguments.first)
 
-      reconcile_deleted_branches
-      reconcile_missing_branches
+      branch_reconciler.reconcile_deleted_branches
+      branch_reconciler.reconcile_missing_branches
     end
 
     private
+
+    def worktree_command(arguments) = command_router.dispatch(arguments)
+
+    def command_router
+      @command_router ||= CommandRouter.new(
+        repo_root: repo_root, lifecycle: environment_lifecycle, branch_reconciler: branch_reconciler,
+        git_repository: git_repository, state_repository: state_repository,
+        manager_factory: @manager_factory, doctor: doctor
+      )
+    end
+
+    def doctor
+      @doctor ||= Doctor.new(
+        repo_root: repo_root, git_repository: git_repository, state_repository: state_repository,
+        configuration: @configuration_service, manager_factory: @manager_factory, port_allocator: port_allocator
+      )
+    end
 
     def git_repository = @git_repository ||= GitRepository.new
 
