@@ -105,6 +105,44 @@ class WorktreePortsTest < WorktreeContractSupport
     end
   end
 
+  def test_auto_ports_reassigns_a_saved_host_occupied_by_an_external_process
+    with_repo do |_cli, _root|
+      listener = TCPServer.new("127.0.0.1", 0)
+      occupied = listener.addr[1]
+      mapping = { "service" => "web", "target" => 3000, "protocol" => "tcp", "host_ip" => "127.0.0.1",
+                  "published" => occupied }
+      record = { "port" => occupied, "ports" => [mapping.merge("host" => occupied)] }
+      data = { "worktrees" => { "current" => record } }
+      request = Brunch::PortAllocator::Reservation.new(id: "current", data: data,
+                                                       manager: Brunch::Managers::Base.new({}), mappings: [mapping])
+
+      assignment = Brunch::PortAllocator.new.reserve_compose_ports(request).fetch(0)
+      refute_equal occupied, assignment.fetch("host")
+      assert_equal assignment.fetch("host"), record.fetch("port")
+      assert_equal [assignment], record.fetch("ports")
+    ensure
+      listener&.close
+    end
+  end
+
+  def test_auto_ports_preserves_a_saved_host_for_an_active_environment
+    with_repo do |_cli, _root|
+      listener = TCPServer.new("127.0.0.1", 0)
+      occupied = listener.addr[1]
+      mapping = { "service" => "web", "target" => 3000, "protocol" => "tcp", "host_ip" => "127.0.0.1",
+                  "published" => occupied }
+      record = { "port" => occupied, "ports" => [mapping.merge("host" => occupied)],
+                 "environments" => { "main" => { "status" => "running" } } }
+      data = { "worktrees" => { "current" => record } }
+      request = Brunch::PortAllocator::Reservation.new(id: "current", data: data,
+                                                       manager: Brunch::Managers::Base.new({}), mappings: [mapping])
+
+      assert_equal occupied, Brunch::PortAllocator.new.reserve_compose_ports(request).first.fetch("host")
+    ensure
+      listener&.close
+    end
+  end
+
   def test_auto_ports_assigns_distinct_hosts_to_same_target_and_reuses_them_after_reordering
     with_repo do |_cli, _root|
       manager = ManagerDouble.new

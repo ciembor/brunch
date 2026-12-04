@@ -48,16 +48,21 @@ module Brunch
       end
 
       def assign_mapping(reservation, state, mapping)
-        host = self.class.reusable_host(state, mapping) || select_host(reservation, state, mapping)
+        host = self.class.reusable_host(state, mapping, reservation.manager) || select_host(reservation, state, mapping)
         state.used.add(host)
         mapping.merge("host" => host)
       end
 
-      def self.reusable_host(state, mapping)
+      def self.reusable_host(state, mapping, manager)
         known, reserved, used = state.to_h.fetch_values(:known, :reserved, :used)
         host = known_host(known, mapping)
-        host unless used.include?(host) || reserved.include?(host)
+        return if host.nil? || used.include?(host) || reserved.include?(host)
+
+        host if active_environment?(state.record) || manager.port_available?(host, protocol: mapping.fetch("protocol"),
+                                                                                   host_ip: mapping.fetch("host_ip"))
       end
+
+      def self.active_environment?(record) = record.fetch("environments", {}).values.any? { |entry| entry["status"] != "stopped" }
 
       def self.known_host(known, mapping)
         known.find { |item| Brunch::Ports::ComposeMappings.key(item) == Brunch::Ports::ComposeMappings.key(mapping) }&.fetch("host")
