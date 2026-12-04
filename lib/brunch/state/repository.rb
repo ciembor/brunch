@@ -10,6 +10,13 @@ module Brunch
     # Lock order: branch lock, worktree lock, then state lock. Never acquire a
     # worktree or branch lock while holding the state lock.
     class Repository
+      ENVIRONMENT_FIELDS = {
+        "ref" => String, "configuration" => Hash, "snapshot" => String,
+        "control" => String, "project" => String, "port" => Integer,
+        "ports" => Array, "pid" => Integer, "process_started" => String
+      }.freeze
+      ENVIRONMENT_STATUSES = %w[starting running stopped].freeze
+
       def initialize(root)
         @root = root
       end
@@ -76,7 +83,13 @@ module Brunch
       end
 
       def self.valid_environments?(environments)
-        environments.is_a?(Hash) && environments.each_value.all?(Hash)
+        environments.is_a?(Hash) && environments.each_value.all? { |entry| valid_environment?(entry) }
+      end
+
+      def self.valid_environment?(entry)
+        entry.is_a?(Hash) &&
+          ENVIRONMENT_FIELDS.all? { |field, type| !entry.key?(field) || entry[field].is_a?(type) } &&
+          (!entry.key?("status") || ENVIRONMENT_STATUSES.include?(entry["status"]))
       end
 
       def self.valid_deletion?(event)

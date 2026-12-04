@@ -89,7 +89,12 @@ class StateRepositoryTest < Minitest::Test
         { "worktrees" => {}, "deleted_branches" => { "main" => { "oid" => "oid", "git" => [] } } },
         { "worktrees" => {}, "deleted_branches" => { "main" => { "oid" => "oid", "git" => { "pid" => "1" } } } },
         { "worktrees" => {}, "deleted_branches" => { "main" => { "oid" => "oid", "git" => { "pid" => 1, "started" => 1 } } } },
-        { "worktrees" => {}, "deleted_branches" => { "main" => { "oid" => "oid", "token" => 1 } } }
+        { "worktrees" => {}, "deleted_branches" => { "main" => { "oid" => "oid", "token" => 1 } } },
+        *[{ "ref" => 1 }, { "configuration" => [] }, { "snapshot" => 1 }, { "control" => 1 },
+          { "project" => 1 }, { "port" => "3000" }, { "ports" => {} }, { "pid" => "42" },
+          { "process_started" => 1 }, { "status" => "unknown" }].map do |entry|
+          { "worktrees" => { "id" => record.merge("environments" => { "main" => entry }) } }
+        end
       ]
       malformed.each do |value|
         contents = JSON.generate(value)
