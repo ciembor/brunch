@@ -62,9 +62,27 @@ class WorktreeConcurrencyTest < Minitest::Test
         end
       end
       Brunch::Worktrees::Maintenance.prepend(hook)
+    elsif stage == "moved_checkpoint"
+      hook = Module.new do
+        define_method(:stop_for_move) do |move, ref, entry|
+          result = super(move, ref, entry)
+          barrier.call
+          result
+        end
+      end
+      Brunch::Worktrees::Maintenance.prepend(hook)
     elsif stage == "stopped"
       hook = Module.new do
         define_method(:stop) do |entry|
+          result = super(entry)
+          barrier.call
+          result
+        end
+      end
+      Brunch::Managers::LocalProcess.prepend(hook)
+    elsif stage == "reset_done"
+      hook = Module.new do
+        define_method(:reset) do |entry|
           result = super(entry)
           barrier.call
           result
@@ -93,6 +111,8 @@ class WorktreeConcurrencyTest < Minitest::Test
       case operation
       when "remove" then cli.send(:environment_lifecycle).remove(root)
       when "stop" then cli.send(:environment_lifecycle).stop(root)
+      when "move" then cli.send(:environment_lifecycle).move(ARGV.fetch(3), ARGV.fetch(4))
+      when "restart" then cli.send(:environment_lifecycle).activate(root, force: true)
       else cli.send(:environment_lifecycle).activate(root)
       end
     end
@@ -196,6 +216,31 @@ class WorktreeConcurrencyTest < Minitest::Test
     end
   end
 
+  def test_sigkill_after_restart_reset_can_be_recovered
+    with_repo(manager: "local_process", command: "printf x >> starts; exec sleep 30") do |root|
+      assert_equal 0, run_brunch(root, "activate")
+      original = current_entry(root)
+      child = spawn_child(root, "restart", "reset_done")
+      begin
+        wait_for_barrier(child)
+        assert_equal "running", current_entry(root).fetch("status")
+        assert_equal "stopped", Brunch::Managers::LocalProcess.new(original.fetch("configuration")).status(original)
+        Process.kill("KILL", child.fetch(:pid))
+        assert_child_killed(child)
+
+        assert_equal 0, run_brunch(root, "restart")
+        recovered = current_entry(root)
+        refute_equal original.fetch("pid"), recovered.fetch("pid")
+        assert_equal "running", recovered.fetch("status")
+        Timeout.timeout(2) { sleep 0.01 until File.read(File.join(root, "starts")).size == 2 }
+      ensure
+        finish_child(child)
+        entry = current_entry(root)
+        Brunch::Managers::LocalProcess.new(entry.fetch("configuration")).stop(entry)
+      end
+    end
+  end
+
   def test_slow_stop_does_not_block_an_independent_worktree
     with_repo do |root|
       Dir.mktmpdir("brunch-other-worktree") do |directory|
@@ -259,6 +304,37 @@ class WorktreeConcurrencyTest < Minitest::Test
     end
   end
 
+  def test_sigkill_after_move_stop_checkpoint_can_be_recovered
+    with_repo(manager: "local_process", command: "exec sleep 30") do |root|
+      Dir.mktmpdir("brunch-move") do |directory|
+        original_path = File.join(directory, "feature")
+        assert system("git", "-C", root, "worktree", "add", "--quiet", "-b", "feature", original_path)
+        original_path = File.realpath(original_path)
+        moved_path = File.join(File.realpath(directory), "moved")
+        assert_equal 0, run_brunch(original_path, "activate")
+        assert system("git", "-C", root, "worktree", "move", original_path, moved_path)
+
+        child = spawn_child(root, "move", "moved_checkpoint", original_path, moved_path)
+        begin
+          wait_for_barrier(child)
+          record = state(root).fetch("worktrees").values.find { |item| item.fetch("path") == original_path }
+          assert_equal "stopped", record.fetch("environments").fetch("feature").fetch("status")
+          Process.kill("KILL", child.fetch(:pid))
+          assert_child_killed(child)
+
+          Dir.chdir(root) { Brunch::CLI.new.send(:environment_lifecycle).move(original_path, moved_path) }
+          recovered = state(root).fetch("worktrees").values.find { |item| item.fetch("path") == moved_path }
+          assert_equal "running", recovered.fetch("environments").fetch("feature").fetch("status")
+        ensure
+          finish_child(child)
+          record = state(root).fetch("worktrees").values.find { |item| item.fetch("path") == moved_path }
+          entry = record&.dig("environments", "feature")
+          Brunch::Managers::LocalProcess.new(entry.fetch("configuration")).stop(entry) if entry
+        end
+      end
+    end
+  end
+
   private
 
   def with_repo(manager: "command", command: nil, remove: "true")
@@ -278,11 +354,11 @@ class WorktreeConcurrencyTest < Minitest::Test
     end
   end
 
-  def spawn_child(root, operation, stage = "none")
+  def spawn_child(root, operation, stage = "none", *arguments)
     event_read, event_write = IO.pipe
     release_read, release_write = IO.pipe
     pid = Process.spawn(Gem.ruby, "-I", File.expand_path("../../lib", __dir__), "-e", CHILD,
-                        root, operation, stage, in: release_read, out: event_write, err: $stderr)
+                        root, operation, stage, *arguments, in: release_read, out: event_write, err: $stderr)
     event_write.close
     release_read.close
     { pid: pid, event: event_read, release: release_write }
