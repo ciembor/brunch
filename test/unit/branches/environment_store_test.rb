@@ -8,11 +8,14 @@ class BranchEnvironmentStoreTest < Minitest::Test
   def test_rename_writes_only_worktrees_that_contain_the_branch
     Dir.mktmpdir("brunch-rename-state") do |root|
       repository = Brunch::State::Repository.new(root)
+      main = { "ref" => "main", "configuration" => {}, "snapshot" => "/first",
+               "project" => "main", "port" => 3000, "status" => "stopped" }
+      feature = main.merge("ref" => "feature", "snapshot" => "/second", "project" => "feature", "port" => 3001)
       repository.write("worktrees" => {
                          "first" => { "path" => "/first", "current" => "main",
-                                      "environments" => { "main" => { "ref" => "main" } } },
+                                      "environments" => { "main" => main } },
                          "second" => { "path" => "/second", "current" => "feature",
-                                       "environments" => { "feature" => { "ref" => "feature" } } }
+                                       "environments" => { "feature" => feature } }
                        })
       writes = 0
       original_write = repository.method(:write)

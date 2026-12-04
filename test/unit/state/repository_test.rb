@@ -77,7 +77,8 @@ class StateRepositoryTest < Minitest::Test
   def test_activation_state_lookup_does_not_write_state
     Dir.mktmpdir("brunch-state-test") do |root|
       repository = Brunch::StateRepository.new(root)
-      entry = { "ref" => "main", "status" => "running" }
+      entry = { "ref" => "main", "status" => "running", "configuration" => {}, "snapshot" => root,
+                "project" => "test", "port" => 3000 }
       repository.write("worktrees" => { "id" => { "current" => "main", "environments" => { "main" => entry } } })
       repository.define_singleton_method(:write) { |_value| raise "read unexpectedly wrote state" }
       store = Brunch::WorktreeActivationStore.new(state_repository: repository, port_allocator: Brunch::PortAllocator.new)
@@ -90,12 +91,18 @@ class StateRepositoryTest < Minitest::Test
   def test_malformed_state_is_rejected_without_overwrite
     Dir.mktmpdir("brunch-state-test") do |root|
       repository = Brunch::StateRepository.new(root)
+      entry = { "ref" => "main", "configuration" => { "manager" => "command" }, "snapshot" => root,
+                "project" => "brunch-test", "port" => 3000, "status" => "stopped" }
       record = { "path" => root, "port" => 3000, "current" => "main", "ports" => [],
-                 "environments" => { "main" => {} } }
+                 "environments" => { "main" => entry } }
       malformed = [
         {}, { "worktrees" => [] }, { "worktrees" => { "id" => nil } },
         { "worktrees" => { "id" => record.merge("environments" => []) } },
         { "worktrees" => { "id" => record.merge("environments" => { "main" => nil }) } },
+        { "worktrees" => { "id" => record.merge("environments" => { "main" => {} }) } },
+        *Brunch::State::Repository::REQUIRED_ENVIRONMENT_FIELDS.map do |field|
+          { "worktrees" => { "id" => record.merge("environments" => { "main" => entry.except(field) }) } }
+        end,
         { "worktrees" => { "id" => record.merge("path" => 1) } },
         { "worktrees" => { "id" => record.merge("port" => "3000") } },
         { "worktrees" => { "id" => record.merge("current" => []) } },
@@ -110,7 +117,7 @@ class StateRepositoryTest < Minitest::Test
         *[{ "ref" => 1 }, { "configuration" => [] }, { "snapshot" => 1 }, { "control" => 1 },
           { "project" => 1 }, { "port" => "3000" }, { "ports" => {} }, { "pid" => "42" },
           { "process_started" => 1 }, { "status" => "unknown" }].map do |entry|
-          { "worktrees" => { "id" => record.merge("environments" => { "main" => entry }) } }
+          { "worktrees" => { "id" => record.merge("environments" => { "main" => record.fetch("environments").fetch("main").merge(entry) }) } }
         end
       ]
       malformed.each do |value|

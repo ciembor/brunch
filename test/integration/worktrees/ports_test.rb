@@ -40,6 +40,7 @@ class WorktreePortsTest < WorktreeContractSupport
                   "published" => occupied, "host" => occupied }
       record = { "path" => root, "port" => occupied, "ports" => [mapping], "current" => "main",
                  "environments" => { "main" => { "ref" => "main", "status" => "running",
+                                                 "snapshot" => root, "project" => "project", "port" => occupied,
                                                  "configuration" => { "manager" => "docker_compose" } } } }
       repository = cli.send(:state_repository)
       refute cli.send(:compose_renderer).send(:active_environment?, id)
@@ -345,7 +346,8 @@ class WorktreePortsTest < WorktreeContractSupport
       assert_includes error.message, "Could not render compose.yaml"
       render_result = ["not: [yaml", nil]
       assert_raises(Brunch::CLI::ConfigurationError) { cli.send(:compose_renderer).render(root, entry, manager) }
-      port_entry = entry.merge("ports" => [{ "service" => "mail", "target" => 8025, "protocol" => "tcp", "host" => 8025 }])
+      port_entry = entry.merge("configuration" => {}, "status" => "running",
+                               "ports" => [{ "service" => "mail", "target" => 8025, "protocol" => "tcp", "host" => 8025 }])
       assert_equal "mail:8025/tcp→8025", Brunch::PortDescription.label(port_entry)
       id = cli.send(:git_repository).worktree_identity(root)
       cli.send(:state_repository).with_state_lock do |data|
