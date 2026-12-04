@@ -5,6 +5,23 @@ require "tmpdir"
 require_relative "../../../lib/brunch"
 
 class StateRepositoryTest < Minitest::Test
+  def test_aborted_transaction_does_not_write_mutated_snapshot
+    Dir.mktmpdir("brunch-state-test") do |root|
+      repository = Brunch::StateRepository.new(root)
+      original = { "worktrees" => {} }
+      repository.write(original)
+      repository.define_singleton_method(:write) { |_value| raise "aborted transaction wrote state" }
+
+      result = repository.with_state_lock do |data|
+        data.fetch("worktrees")["discarded"] = {}
+        Brunch::State::Repository::NO_WRITE
+      end
+
+      assert_same Brunch::State::Repository::NO_WRITE, result
+      assert_equal original, repository.read
+    end
+  end
+
   def test_current_worktree_entry_handles_record_without_environments
     Dir.mktmpdir("brunch-state-test") do |root|
       repository = Brunch::StateRepository.new(root)

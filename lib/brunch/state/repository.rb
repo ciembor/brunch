@@ -10,6 +10,7 @@ module Brunch
     # Lock order: branch lock, worktree lock, then state lock. Never acquire a
     # worktree or branch lock while holding the state lock.
     class Repository
+      NO_WRITE = Object.new.freeze
       ENVIRONMENT_FIELDS = {
         "ref" => String, "configuration" => Hash, "snapshot" => String,
         "control" => String, "project" => String, "port" => Integer,
@@ -144,7 +145,7 @@ module Brunch
       def update_locked_state
         data = read
         result = yield(data)
-        write(data)
+        write(data) unless result.equal?(NO_WRITE)
         result
       end
 

@@ -82,6 +82,53 @@ class WorktreePortsTest < WorktreeContractSupport
     end
   end
 
+  def test_auto_ports_retries_when_another_worktree_claims_the_candidate
+    with_repo do |cli, root|
+      repository = cli.send(:state_repository)
+      id = cli.send(:git_repository).worktree_identity(root)
+      repository.with_state_lock do |data|
+        data.fetch("worktrees")[id] = { "path" => root, "port" => 3000, "ports" => [], "environments" => {} }
+      end
+      manager = ManagerDouble.new
+      manager.define_singleton_method(:render_compose) do |_entry|
+        ["services:\n  web:\n    ports:\n      - '3000:3000'\n", nil]
+      end
+      lock_available = nil
+      state_lock = File.join(File.dirname(repository.path), "lock")
+      manager.define_singleton_method(:port_available?) do |_port, **_options|
+        File.open(state_lock, "w") do |lock|
+          lock_available = lock.flock(File::LOCK_EX | File::LOCK_NB)
+          lock.flock(File::LOCK_UN) if lock_available
+        end
+        true
+      end
+      allocator = cli.send(:port_allocator)
+      original_reserve = allocator.method(:reserve_compose_ports)
+      attempts = 0
+      allocator.define_singleton_method(:reserve_compose_ports) do |reservation|
+        assignments = original_reserve.call(reservation)
+        if attempts.zero?
+          repository.with_state_lock do |data|
+            data.fetch("worktrees")["other"] = { "path" => "/other", "port" => assignments.first.fetch("host"),
+                                                 "environments" => {} }
+          end
+        end
+        attempts += 1
+        assignments
+      end
+      entry = { "compose_file" => "compose.yaml", "control" => File.join(root, "control"),
+                "project" => "project", "snapshot" => root, "port" => 3000, "ref" => "main" }
+
+      rendered = cli.send(:compose_renderer).render(root, entry, manager)
+      assert_equal 2, attempts
+      assert lock_available
+      assert_equal 3001, rendered.fetch("ports").first.fetch("host")
+      state = repository.read.fetch("worktrees")
+      assert_equal 3000, state.fetch("other").fetch("port")
+      assert_equal 3001, state.fetch(id).fetch("port")
+    end
+  end
+
   def test_auto_ports_render_a_private_compose_file_and_persist_assignments
     with_repo do |cli, root|
       File.write(File.join(root, "compose.yaml"), "services: {}\n")

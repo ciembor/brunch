@@ -44,10 +44,26 @@ module Brunch
 
         def assign_ports(path, manager, document)
           reservation = reservation_for(path, manager, document)
-          @state_repository.with_state_lock do |data|
-            reservation.data = data
-            @port_allocator.reserve_compose_ports(reservation)
+          loop do
+            result = reserve_snapshot(reservation)
+            return result unless result.equal?(Brunch::State::Repository::NO_WRITE)
           end
+        end
+
+        def reserve_snapshot(reservation)
+          reservation.data = @state_repository.read
+          assignments = @port_allocator.reserve_compose_ports(reservation)
+          @state_repository.with_state_lock { |data| commit_assignments(data, reservation.id, assignments) }
+        end
+
+        # Compare against the latest state under the lock before committing.
+        # :reek:FeatureEnvy
+        def commit_assignments(data, id, assignments)
+          worktrees = data.fetch("worktrees")
+          reserved = @port_allocator.reserved_ports("worktrees" => worktrees.except(id))
+          return Brunch::State::Repository::NO_WRITE if assignments.any? { |mapping| reserved.include?(mapping.fetch("host")) }
+
+          Brunch::Ports::Allocator.save_assignments(worktrees.fetch(id), assignments)
         end
 
         def reservation_for(path, manager, document)
@@ -80,7 +96,8 @@ module Brunch
           entry
         end
 
-        private :perform_render, :persist_render, :load_document, :assign_ports, :reservation_for, :active_environment?
+        private :perform_render, :persist_render, :load_document, :assign_ports, :reservation_for, :active_environment?,
+                :reserve_snapshot, :commit_assignments
       end
     end
   end
