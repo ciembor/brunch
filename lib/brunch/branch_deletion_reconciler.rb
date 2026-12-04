@@ -44,17 +44,23 @@ module Brunch
 
   # Settles queued branch deletions after Git finishes updating refs.
   class BranchDeletionReconciler
-    def initialize(services, environment_store)
-      @services = services
+    # Keep event settlement dependencies explicit at the application boundary.
+    # :reek:LongParameterList
+    def initialize(repo_root:, state_repository:, git_repository:, environment_store:, settlement:, reporter:)
+      @repo_root = repo_root
+      @state_repository = state_repository
+      @git_repository = git_repository
       @environment_store = environment_store
+      @settlement = settlement
+      @reporter = reporter
     end
 
     def record_deleted_branch(ref, oid)
       event = deletion_event(ref, oid)
       recorded = queue_deletion(event)
-      settlement.spawn_worker(@services.repo_root, ref, event.token) if recorded && event.git
+      settlement.spawn_worker(@repo_root, ref, event.token) if recorded && event.git
     rescue SystemCallError => error
-      @services.reporter.warning("Could not start branch cleanup worker: #{error.message}; cleanup will run on the next Brunch command.")
+      @reporter.warning("Could not start branch cleanup worker: #{error.message}; cleanup will run on the next Brunch command.")
     end
 
     def reconcile_deleted_branches
@@ -71,10 +77,12 @@ module Brunch
 
         settlement.wait_for(queued.identity)
       end
-      @services.state_repository.with_branch_lock(ref) { settle_locked(BranchSettlementRequest.new(ref, expected_token)) }
+      @state_repository.with_branch_lock(ref) { settle_locked(BranchSettlementRequest.new(ref, expected_token)) }
     end
 
     private
+
+    attr_reader :settlement
 
     def deletion_event(ref, oid)
       git = settlement.git_ancestor if ENV["BRUNCH_BRANCH_DELETION_HOOK"] == "1"
@@ -82,7 +90,7 @@ module Brunch
     end
 
     def queue_deletion(event)
-      @services.state_repository.with_state_lock { |data| event.queue_in(data) }
+      @state_repository.with_state_lock { |data| event.queue_in(data) }
     end
 
     def pending_deletion(ref) = BranchDeletion.new(ref, state.fetch("deleted_branches", {})[ref])
@@ -96,7 +104,7 @@ module Brunch
     end
 
     def reconcile_deleted_ref(request)
-      renamed = request.target(@services.git_repository)
+      renamed = request.target(@git_repository)
       return true if renamed == :present
       return false if renamed == :unknown
 
@@ -110,11 +118,9 @@ module Brunch
     end
 
     def clear_deletion(request)
-      @services.state_repository.with_state_lock { |data| request.clear_from(data) }
+      @state_repository.with_state_lock { |data| request.clear_from(data) }
     end
 
-    def state = @services.state_repository.read
-
-    def settlement = @services.settlement || BranchSettlement
+    def state = @state_repository.read
   end
 end

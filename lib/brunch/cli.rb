@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 module Brunch
+  # The remaining command methods move to CommandRouter in the next stage.
+  # :reek:TooManyMethods
   class CLI
     include WorktreeMode
 
@@ -66,21 +68,58 @@ module Brunch
     def build_manager(config) = @manager_factory.build(config)
 
     def environment_lifecycle
-      services = EnvironmentLifecycle::Services.new(
-        repo_root: repo_root, state_root: state_root, configuration: @configuration_service,
-        state_repository: state_repository, git_repository: git_repository,
-        port_allocator: port_allocator, manager_factory: @manager_factory, reporter: Reporter.new
+      @environment_lifecycle ||= EnvironmentLifecycle.new(activator: worktree_activator, maintenance: worktree_maintenance)
+    end
+
+    def worktree_activator
+      @worktree_activator ||= WorktreeActivator.new(
+        configuration: @configuration_service, git_repository: git_repository,
+        state_repository: state_repository, manager_factory: @manager_factory,
+        activation_store: activation_store, activation_flow: activation_flow
       )
-      @environment_lifecycle ||= EnvironmentLifecycle.new(services)
+    end
+
+    def worktree_maintenance
+      @worktree_maintenance ||= WorktreeMaintenance.new(
+        state_repository: state_repository, git_repository: git_repository,
+        manager_factory: @manager_factory, activator: worktree_activator, reporter: reporter
+      )
+    end
+
+    def activation_store
+      @activation_store ||= WorktreeActivationStore.new(state_repository: state_repository, port_allocator: port_allocator)
+    end
+
+    def activation_flow
+      @activation_flow ||= WorktreeActivationFlow.new(
+        state_root: state_root, git_repository: git_repository, manager_factory: @manager_factory,
+        activation_store: activation_store, compose_renderer: compose_renderer, reporter: reporter
+      )
+    end
+
+    def compose_renderer
+      @compose_renderer ||= ComposeRenderer.new(state_repository, port_allocator, git_repository)
     end
 
     def branch_reconciler
-      services = BranchReconciler::Services.new(
-        repo_root: repo_root, state_repository: state_repository,
-        git_repository: git_repository, manager_factory: @manager_factory, reporter: Reporter.new
+      @branch_reconciler ||= BranchReconciler.new(
+        state_repository: state_repository, git_repository: git_repository,
+        environment_store: branch_environment_store, deletion_reconciler: branch_deletion_reconciler
       )
-      @branch_reconciler ||= BranchReconciler.new(services)
     end
+
+    def branch_environment_store
+      @branch_environment_store ||= BranchEnvironmentStore.new(state_repository, @manager_factory, reporter)
+    end
+
+    def branch_deletion_reconciler
+      @branch_deletion_reconciler ||= BranchDeletionReconciler.new(
+        repo_root: repo_root, state_repository: state_repository, git_repository: git_repository,
+        environment_store: branch_environment_store, settlement: BranchSettlement, reporter: reporter
+      )
+    end
+
+    def reporter = @reporter ||= Reporter.new
 
     def state_repository = @state_repository ||= StateRepository.new(state_root)
 

@@ -88,6 +88,15 @@ class WorktreeContractTest < Minitest::Test
     }, &)
   end
 
+  def test_current_worktree_entry_handles_record_without_environments
+    with_repo do |cli, root|
+      id = cli.send(:worktree_identity, root)
+      record = { "path" => root, "current" => "main" }
+      data = { "worktrees" => { id => record } }
+      assert_equal [record, nil], cli.send(:current_worktree_entry, data)
+    end
+  end
+
   def test_dispatch_covers_worktree_commands_and_rejects_other_branch
     with_repo do |cli, root|
       calls = []
@@ -175,19 +184,18 @@ class WorktreeContractTest < Minitest::Test
       id = cli.send(:worktree_identity, root)
       calls = []
       current_state = { "worktrees" => { id => { "path" => "/old/path" } } }
-      lifecycle = cli.send(:environment_lifecycle)
-      maintenance = lifecycle.send(:maintenance)
-      maintenance.instance_variable_get(:@context).define_singleton_method(:state) { current_state }
+      maintenance = cli.send(:worktree_maintenance)
+      cli.send(:state_repository).define_singleton_method(:read) { current_state }
       maintenance.define_singleton_method(:worktree_move) { |*args| calls << [:move, args] }
-      lifecycle.define_singleton_method(:worktree_activate) { |*args| calls << [:activate, args] }
+      cli.send(:worktree_activator).define_singleton_method(:worktree_activate) { |*args| calls << [:activate, args] }
       cli.send(:worktree_repair, root)
       assert_equal [:move, ["/old/path", root]], calls.last
       current_state = { "worktrees" => { id => { "path" => root } } }
       cli.send(:worktree_repair, root)
-      assert_equal [:activate, [root, { force: false }]], calls.last
+      assert_equal [:activate, [root]], calls.last
       current_state = { "worktrees" => {} }
       cli.send(:worktree_repair, root)
-      assert_equal [:activate, [root, { force: false }]], calls.last
+      assert_equal [:activate, [root]], calls.last
       missing_parent = File.join(root, "missing", "child")
       assert_equal missing_parent, cli.send(:canonical_worktree_path, missing_parent)
     end
@@ -509,10 +517,9 @@ class WorktreeContractTest < Minitest::Test
   def test_remove_tolerates_record_disappearing_before_worktree_lock
     with_repo do |cli, root|
       cli.send(:worktree_activate, root)
-      maintenance = cli.send(:environment_lifecycle).send(:maintenance)
-      context = maintenance.instance_variable_get(:@context)
-      original_lock = context.method(:with_worktree_lock)
-      context.define_singleton_method(:with_worktree_lock) do |id, &block|
+      repository = cli.send(:state_repository)
+      original_lock = repository.method(:with_worktree_lock)
+      repository.define_singleton_method(:with_worktree_lock) do |id, &block|
         cli.send(:with_state_lock) { |data| data.fetch("worktrees").delete(id) }
         original_lock.call(id, &block)
       end
@@ -1025,8 +1032,7 @@ class WorktreeContractTest < Minitest::Test
   def test_cleanup_ignores_nonexistent_paths_in_git_worktree_list
     with_repo do |cli, root|
       missing = File.join(root, "gone")
-      context = cli.send(:environment_lifecycle).send(:maintenance).instance_variable_get(:@context)
-      context.define_singleton_method(:worktree_paths) { [root, missing] }
+      cli.send(:git_repository).define_singleton_method(:worktree_paths) { [root, missing] }
       cli.send(:worktree_cleanup)
       assert_empty cli.send(:state).fetch("worktrees", {})
     end

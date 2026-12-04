@@ -3,10 +3,15 @@
 module Brunch
   # Runs the manager steps after a worktree has reserved its state and port.
   class WorktreeActivationFlow
-    def initialize(services, activation_store, compose_renderer)
-      @services = services
+    # The flow needs each collaborator for a distinct activation step.
+    # :reek:LongParameterList
+    def initialize(state_root:, git_repository:, manager_factory:, activation_store:, compose_renderer:, reporter:)
+      @state_root = state_root
+      @git_repository = git_repository
+      @manager_factory = manager_factory
       @store = activation_store
       @renderer = compose_renderer
+      @reporter = reporter
     end
 
     def replace(activation)
@@ -21,13 +26,13 @@ module Brunch
       @store.record_current(activation)
       return completed_resume(activation) if resume_manager(activation)
 
-      @services.reporter.warning("Could not resume #{activation.ref}; recreating its environment.")
+      @reporter.warning("Could not resume #{activation.ref}; recreating its environment.")
       false
     end
 
     def resume_manager(activation)
       activation => { existing:, id:, ref: }
-      manager = @services.manager_factory.build(existing.fetch("configuration"))
+      manager = @manager_factory.build(existing.fetch("configuration"))
       manager.resume(existing) { |started| @store.checkpoint(id, ref, started) }
     end
 
@@ -35,7 +40,7 @@ module Brunch
       activation => { existing:, ref:, path: }
       activation.entry = existing
       @store.record_running(activation)
-      @services.reporter.notice("Resumed #{ref} in #{path} at http://127.0.0.1:#{existing.fetch('port')}")
+      @reporter.notice("Resumed #{ref} in #{path} at http://127.0.0.1:#{existing.fetch('port')}")
       true
     end
 
@@ -43,7 +48,7 @@ module Brunch
       activation => { existing:, path: }
       return unless existing
 
-      manager = @services.manager_factory.build(existing.fetch("configuration"))
+      manager = @manager_factory.build(existing.fetch("configuration"))
       raise Errors::OperationError, "Could not reset environment for #{path}." unless manager.reset(existing)
     end
 
@@ -63,7 +68,7 @@ module Brunch
       activation => { path:, ref:, head:, port:, config: }
       project = activation.project
       control = control_for(activation, project)
-      @services.git_repository.archive_ref(head, control)
+      @git_repository.archive_ref(head, control)
       { "source_type" => "worktree", "snapshot" => path, "control" => control,
         "ref" => ref, "head" => head, "port" => port, "project" => project,
         "compose_file" => config.fetch("compose_file"), "configuration" => config, "status" => "starting" }
@@ -71,14 +76,14 @@ module Brunch
 
     def control_for(activation, project)
       activation => { existing: }
-      existing&.fetch("control") || File.join(@services.state_root, "controls", project)
+      existing&.fetch("control") || File.join(@state_root, "controls", project)
     end
 
     def start_entry(activation)
       @store.record_starting(activation)
       start_manager(activation)
       @store.record_running(activation)
-      @services.reporter.notice("Started #{activation.ref} in #{activation.path} at http://127.0.0.1:#{activation.entry.fetch('port')}")
+      @reporter.notice("Started #{activation.ref} in #{activation.path} at http://127.0.0.1:#{activation.entry.fetch('port')}")
     end
 
     def start_manager(activation)

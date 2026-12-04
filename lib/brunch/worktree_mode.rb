@@ -31,11 +31,13 @@ module Brunch
       end
     end
 
-    def worktree_manager(entry) = environment_lifecycle.worktree_manager(entry)
+    def worktree_manager(entry) = build_manager(entry.fetch("configuration"))
 
-    def current_worktree_entry(data, path = repo_root) = environment_lifecycle.current_worktree_entry(data, path)
+    def current_worktree_entry(data, path = repo_root)
+      state_repository.current_worktree_entry(git_repository.worktree_identity(path), data)
+    end
 
-    def render_compose_ports(path, entry, manager) = environment_lifecycle.render_compose_ports(path, entry, manager)
+    def render_compose_ports(path, entry, manager) = compose_renderer.render(path, entry, manager)
 
     def worktree_activate(path, force: false) = environment_lifecycle.worktree_activate(path, force: force)
 

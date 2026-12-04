@@ -21,6 +21,18 @@ module Brunch
       parse_state(File.read(path))
     end
 
+    def current_worktree_entry(id, data = read)
+      record = data.fetch("worktrees", {})[id]
+      return [nil, nil] unless record
+
+      environments, current = record.values_at("environments", "current")
+      [record, environments&.[](current)]
+    end
+
+    def worktree_id_at(worktree_path)
+      read.fetch("worktrees", {}).find { |_id, record| record["path"] == worktree_path }&.first
+    end
+
     def parse_state(contents)
       data = JSON.parse(contents)
       validate_state!(data)

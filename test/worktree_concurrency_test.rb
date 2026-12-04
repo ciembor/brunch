@@ -59,7 +59,7 @@ class WorktreeConcurrencyTest < Minitest::Test
           super(id, &block)
         end
       end
-      Brunch::WorktreeContext.prepend(hook)
+      Brunch::StateRepository.prepend(hook)
     end
     Dir.chdir(root) do
       cli = Brunch::CLI.new

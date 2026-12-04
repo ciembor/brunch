@@ -44,8 +44,9 @@ module Brunch
 
   # Persists activation checkpoints under the shared state lock.
   class WorktreeActivationStore
-    def initialize(services)
-      @services = services
+    def initialize(state_repository:, port_allocator:)
+      @state_repository = state_repository
+      @port_allocator = port_allocator
     end
 
     def state(activation)
@@ -58,7 +59,7 @@ module Brunch
 
     def reserve(activation)
       with_state_lock do |data|
-        WorktreeActivationRecord.reserve_from(data, activation).reserve(@services.port_allocator)
+        WorktreeActivationRecord.reserve_from(data, activation).reserve(@port_allocator)
       end
     end
 
@@ -89,8 +90,8 @@ module Brunch
       end
     end
 
-    def with_state_lock(&) = @services.state_repository.with_state_lock(&)
+    def with_state_lock(&) = @state_repository.with_state_lock(&)
 
-    def read = @services.state_repository.read
+    def read = @state_repository.read
   end
 end
