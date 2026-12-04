@@ -383,7 +383,11 @@ If a custom `remove` command depends on project files, those files must be commi
 `brunch cleanup` removes environments belonging to worktrees that no longer exist.
 
 Port assignments stay associated with a worktree and are checked against other
-Brunch reservations and visible listeners when first allocated. An unrelated
+Brunch reservations and visible listeners when first allocated. For a worktree
+without an active environment, Brunch also checks a saved Compose port before
+reusing it and selects another port if an unrelated process has claimed it.
+Saved ports of active environments stay reserved to avoid changing their
+published addresses during activation. An unrelated
 process can still claim a port between that check and manager startup; Brunch's
 file locks cannot prevent that external race. In that case, stop the conflicting
 process and retry activation.
