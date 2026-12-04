@@ -57,6 +57,19 @@ class StateRepositoryTest < Minitest::Test
     end
   end
 
+  def test_activation_state_lookup_does_not_write_state
+    Dir.mktmpdir("brunch-state-test") do |root|
+      repository = Brunch::StateRepository.new(root)
+      entry = { "ref" => "main", "status" => "running" }
+      repository.write("worktrees" => { "id" => { "current" => "main", "environments" => { "main" => entry } } })
+      repository.define_singleton_method(:write) { |_value| raise "read unexpectedly wrote state" }
+      store = Brunch::WorktreeActivationStore.new(state_repository: repository, port_allocator: Brunch::PortAllocator.new)
+      activation = Struct.new(:id, :ref).new("id", "main")
+
+      assert_equal [entry, "main"], store.state(activation)
+    end
+  end
+
   def test_malformed_state_is_rejected_without_overwrite
     Dir.mktmpdir("brunch-state-test") do |root|
       repository = Brunch::StateRepository.new(root)
