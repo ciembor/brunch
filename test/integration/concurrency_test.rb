@@ -1,0 +1,225 @@
+# frozen_string_literal: true
+
+require_relative "../test_helper"
+require "json"
+require "tmpdir"
+require "timeout"
+require_relative "../../lib/brunch"
+
+class WorktreeConcurrencyTest < Minitest::Test
+  CHILD = <<~RUBY
+    require "brunch"
+    root, operation, stage = ARGV
+    barrier = lambda do
+      STDOUT.write("ready")
+      STDOUT.flush
+      STDIN.read(1)
+    end
+    if %w[port starting].include?(stage)
+      hook = Module.new do
+        define_method(:with_state_lock) do |&block|
+          result = super(&block)
+          unless @test_paused
+            records = read.fetch("worktrees", {}).values
+            ready = if stage == "port"
+                      records.any? { |record| record["port"] && record.fetch("environments").empty? }
+                    else
+                      records.any? { |record| record.fetch("environments").values.any? { |entry| entry["status"] == "starting" } }
+                    end
+            if ready
+              @test_paused = true
+              barrier.call
+            end
+          end
+          result
+        end
+      end
+      Brunch::WorktreeActivationStore.prepend(hook)
+    elsif stage == "launched"
+      hook = Module.new do
+        define_method(:start) do |entry, &checkpoint|
+          result = super(entry, &checkpoint)
+          barrier.call
+          result
+        end
+      end
+      Brunch::Managers::LocalProcess.prepend(hook)
+    elsif stage == "remove"
+      hook = Module.new do
+        define_method(:remove) do |entry|
+          barrier.call
+          super(entry)
+        end
+      end
+      Brunch::Managers::Command.prepend(hook)
+    elsif stage == "before_lock"
+      hook = Module.new do
+        define_method(:with_worktree_lock) do |id, &block|
+          barrier.call
+          super(id, &block)
+        end
+      end
+      Brunch::StateRepository.prepend(hook)
+    end
+    Dir.chdir(root) do
+      cli = Brunch::CLI.new
+      operation == "remove" ? cli.send(:environment_lifecycle).remove( root) : cli.send(:environment_lifecycle).activate( root)
+    end
+  RUBY
+
+  def test_activation_and_removal_of_same_worktree_are_serialized
+    with_repo do |root|
+      first = spawn_child(root, "activate", "starting")
+      begin
+        wait_for_barrier(first)
+        second = spawn_child(root, "remove", "before_lock")
+        wait_for_barrier(second)
+        release(second)
+        release(first)
+        assert_child_success(first)
+        assert_child_success(second)
+        assert_empty state(root).fetch("worktrees")
+        assert_equal 0, run_brunch(root, "activate")
+        assert_equal "running", current_entry(root).fetch("status")
+      ensure
+        finish_child(first)
+        finish_child(second) if second
+      end
+    end
+  end
+
+  def test_two_simultaneous_removals_succeed
+    with_repo do |root|
+      assert_equal 0, run_brunch(root, "activate")
+      first = spawn_child(root, "remove", "remove")
+      begin
+        wait_for_barrier(first)
+        second = spawn_child(root, "remove", "before_lock")
+        wait_for_barrier(second)
+        release(second)
+        release(first)
+        assert_child_success(first)
+        assert_child_success(second)
+        assert_empty state(root).fetch("worktrees")
+      ensure
+        finish_child(first)
+        finish_child(second) if second
+      end
+    end
+  end
+
+  def test_sigkill_at_each_activation_checkpoint_can_be_recovered
+    %w[port starting launched].each do |stage|
+      with_repo(manager: "local_process", command: "printf x >> starts; exec sleep 30") do |root|
+        child = spawn_child(root, "activate", stage)
+        begin
+          wait_for_barrier(child)
+          interrupted = state(root)
+          first_pid = current_entry(root)["pid"] if stage == "launched"
+          assert first_pid if stage == "launched"
+          Process.kill("KILL", child.fetch(:pid))
+          assert_child_killed(child)
+          assert_equal 0, run_brunch(root, "activate")
+          recovered = current_entry(root)
+          assert_equal "running", recovered.fetch("status")
+          assert_equal interrupted.fetch("worktrees").values.first.fetch("port"), recovered.fetch("port")
+          if first_pid
+            refute_equal first_pid, recovered.fetch("pid")
+            old_entry = interrupted.fetch("worktrees").values.first.fetch("environments").values.first
+            assert_equal "stopped", Brunch::Managers::LocalProcess.new(recovered.fetch("configuration")).status(old_entry)
+          end
+          assert_equal 2, File.read(File.join(root, "starts")).size if stage == "launched"
+        ensure
+          finish_child(child)
+          record = state(root).fetch("worktrees", {}).values.first
+          entry = record.fetch("environments", {}).values.first if record
+          Brunch::Managers::LocalProcess.new(entry.fetch("configuration")).stop(entry) if entry
+        end
+      end
+    end
+  end
+
+  def test_retry_after_partial_removal_only_removes_remaining_environment
+    remove = "if [ \"$BRUNCH_REF\" = feature ] && [ ! -e .failed ]; then touch .failed; exit 1; fi; " \
+             "printf '%s\\n' \"$BRUNCH_REF\" >> removed"
+    with_repo(remove: remove) do |root|
+      assert_equal 0, run_brunch(root, "activate")
+      assert system("git", "-C", root, "switch", "--quiet", "-c", "feature")
+      assert_equal 0, run_brunch(root, "activate")
+      cli = Brunch::CLI.new
+      assert_raises(Brunch::Errors::OperationError) { Dir.chdir(root) { cli.send(:environment_lifecycle).remove(root) } }
+      assert_equal ["feature"], state(root).fetch("worktrees").values.first.fetch("environments").keys
+      Dir.chdir(root) { cli.send(:environment_lifecycle).remove(root) }
+      assert_empty state(root).fetch("worktrees")
+      assert_equal %w[main feature], File.readlines(File.join(root, "removed"), chomp: true)
+    end
+  end
+
+  private
+
+  def with_repo(manager: "command", command: nil, remove: "true")
+    Dir.mktmpdir("brunch-concurrency") do |root|
+      assert system("git", "-C", root, "init", "--quiet", "-b", "main")
+      assert system("git", "-C", root, "config", "user.email", "test@example.com")
+      assert system("git", "-C", root, "config", "user.name", "Test")
+      config = if manager == "command"
+                 { "manager" => manager, "commands" => { "start" => "true", "stop" => "true", "remove" => remove } }
+               else
+                 { "manager" => manager, "command" => command }
+               end
+      File.write(File.join(root, "brunch.yml"), YAML.dump(config))
+      assert system("git", "-C", root, "add", ".")
+      assert system("git", "-C", root, "commit", "--quiet", "-m", "initial")
+      yield root
+    end
+  end
+
+  def spawn_child(root, operation, stage = "none")
+    event_read, event_write = IO.pipe
+    release_read, release_write = IO.pipe
+    pid = Process.spawn(Gem.ruby, "-I", File.expand_path("../../lib", __dir__), "-e", CHILD,
+                        root, operation, stage, in: release_read, out: event_write, err: $stderr)
+    event_write.close
+    release_read.close
+    { pid: pid, event: event_read, release: release_write }
+  end
+
+  def wait_for_barrier(child)
+    assert child.fetch(:event).wait_readable(8), "child did not reach checkpoint"
+    assert_equal "ready", child.fetch(:event).read(5)
+  end
+
+  def release(child) = child.fetch(:release).write("go")
+
+  def assert_child_success(child)
+    status = Timeout.timeout(8) { Process.waitpid2(child.fetch(:pid)).last }
+    child[:reaped] = true
+    assert status.success?, "child exited with #{status.inspect}"
+  end
+
+  def assert_child_killed(child)
+    status = Timeout.timeout(8) { Process.waitpid2(child.fetch(:pid)).last }
+    child[:reaped] = true
+    assert status.signaled?
+    assert_equal Signal.list.fetch("KILL"), status.termsig
+  end
+
+  def finish_child(child)
+    Process.kill("KILL", child.fetch(:pid)) unless child[:reaped]
+    Timeout.timeout(8) { Process.waitpid(child.fetch(:pid)) } unless child[:reaped]
+  rescue Errno::ESRCH, Errno::ECHILD
+    nil
+  ensure
+    child.fetch(:event).close
+    child.fetch(:release).close
+  end
+
+  def run_brunch(root, action) = Dir.chdir(root) { Brunch::CLI.start([action]) }
+
+  def state(root) = JSON.parse(File.read(File.join(root, ".git", "brunch", "state.json")))
+
+  def current_entry(root)
+    record = state(root).fetch("worktrees").values.first
+    record.fetch("environments").fetch(record.fetch("current"))
+  end
+end

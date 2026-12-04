@@ -7,22 +7,22 @@ module Brunch
         command = configuration["command"]
         return if command.is_a?(String) && !command.empty?
 
-        raise Errors::ConfigurationError, "local_process manager requires a non-empty command."
+        raise Brunch::Runtime::Errors::ConfigurationError, "local_process manager requires a non-empty command."
       end
 
       def start(entry)
-        LocalProcessLauncher.new(entry, configuration, environment(entry)).start
+        Brunch::Managers::LocalProcess::Launcher.new(entry, configuration, environment(entry)).start
         yield entry if block_given?
         true
       end
 
       def stop(entry)
-        LocalProcessState.new(entry, method(:sleep)).stop
+        Brunch::Managers::LocalProcess::State.new(entry, method(:sleep)).stop
       end
 
-      def status(entry) = LocalProcessState.new(entry, method(:sleep)).status
+      def status(entry) = Brunch::Managers::LocalProcess::State.new(entry, method(:sleep)).status
 
-      def healthy?(entry) = LocalProcessState.new(entry, method(:sleep)).running?
+      def healthy?(entry) = Brunch::Managers::LocalProcess::State.new(entry, method(:sleep)).running?
 
       def logs(entry, *arguments)
         return super unless arguments.empty?

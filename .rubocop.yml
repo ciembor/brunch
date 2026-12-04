@@ -10,12 +10,12 @@ AllCops:
 Style/Documentation:
   Enabled: true
   Include:
-    - lib/brunch/configuration.rb
-    - lib/brunch/state_repository.rb
-    - lib/brunch/git_repository.rb
-    - lib/brunch/port_allocator.rb
-    - lib/brunch/environment_lifecycle.rb
-    - lib/brunch/branch_reconciler.rb
+    - lib/brunch/runtime/configuration.rb
+    - lib/brunch/state/repository.rb
+    - lib/brunch/git/repository.rb
+    - lib/brunch/ports/allocator.rb
+    - lib/brunch/worktrees/lifecycle.rb
+    - lib/brunch/branches/reconciler.rb
 
 Style/StringLiterals:
   Enabled: false

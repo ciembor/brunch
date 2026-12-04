@@ -13,7 +13,7 @@ module Brunch
 
       def self.validate_configuration!(_configuration) = true
 
-      def initialize(configuration, reporter = Reporter.new)
+      def initialize(configuration, reporter = Output.new)
         @configuration = configuration
         @reporter = reporter
       end
@@ -47,7 +47,7 @@ module Brunch
         self.class.port_available?(port, protocol: protocol, host_ip: host_ip)
       end
 
-      def self.port_available?(port, protocol: "tcp", host_ip: "") = PortProbe.new(port, protocol, host_ip).available?
+      def self.port_available?(port, protocol: "tcp", host_ip: "") = Brunch::Ports::Probe.new(port, protocol, host_ip).available?
 
       def stop(_entry)
         raise NotImplementedError
@@ -58,7 +58,7 @@ module Brunch
       def healthy?(_entry) = false
 
       def logs(_entry, *_arguments)
-        @reporter.warning("Logs are not supported by this manager.")
+        reporter.warning("Logs are not supported by this manager.")
         false
       end
 

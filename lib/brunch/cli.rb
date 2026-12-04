@@ -4,14 +4,14 @@ module Brunch
   # Entry point and composition root for the command-line application.
   # :reek:TooManyMethods
   class CLI
-    PORT_RANGE = Configuration::PORT_RANGE
-    CONFIGURATION_KEYS = Configuration::CONFIGURATION_KEYS
-    COMMAND_KEYS = Configuration::COMMAND_KEYS
+    PORT_RANGE = Runtime::Configuration::PORT_RANGE
+    CONFIGURATION_KEYS = Runtime::Configuration::CONFIGURATION_KEYS
+    COMMAND_KEYS = Runtime::Configuration::COMMAND_KEYS
 
-    ConfigurationError = Errors::ConfigurationError
-    OperationError = Errors::OperationError
+    ConfigurationError = Runtime::Errors::ConfigurationError
+    OperationError = Runtime::Errors::OperationError
 
-    def initialize(configuration: Configuration.new, state_repository: nil, git_repository: nil, port_allocator: PortAllocator.new,
+    def initialize(configuration: Brunch::Runtime::Configuration.new, state_repository: nil, git_repository: nil, port_allocator: Brunch::Ports::Allocator.new,
                    manager_factory: Managers)
       @configuration_service = configuration
       @state_repository = state_repository
@@ -37,7 +37,7 @@ module Brunch
 
     def dispatch(arguments)
       case arguments
-      in ["install"] then Hooks.install
+      in ["install"] then Brunch::Git::Hooks.install
       in ["version"] | ["--version"] | ["-v"] then puts Brunch::VERSION
       else
         reconcile_before_command(arguments)
@@ -70,7 +70,7 @@ module Brunch
       )
     end
 
-    def git_repository = @git_repository ||= GitRepository.new
+    def git_repository = @git_repository ||= Brunch::Git::Repository.new
 
     def git_output(*arguments) = git_repository.git_output(*arguments)
 
@@ -83,11 +83,11 @@ module Brunch
     def build_manager(config) = @manager_factory.build(config)
 
     def environment_lifecycle
-      @environment_lifecycle ||= EnvironmentLifecycle.new(activator: worktree_activator, maintenance: worktree_maintenance)
+      @environment_lifecycle ||= Brunch::Worktrees::Lifecycle.new(activator: worktree_activator, maintenance: worktree_maintenance)
     end
 
     def worktree_activator
-      @worktree_activator ||= WorktreeActivator.new(
+      @worktree_activator ||= Brunch::Worktrees::Activator.new(
         configuration: @configuration_service, git_repository: git_repository,
         state_repository: state_repository, manager_factory: @manager_factory,
         activation_store: activation_store, activation_flow: activation_flow
@@ -95,48 +95,48 @@ module Brunch
     end
 
     def worktree_maintenance
-      @worktree_maintenance ||= WorktreeMaintenance.new(
+      @worktree_maintenance ||= Brunch::Worktrees::Maintenance.new(
         state_repository: state_repository, git_repository: git_repository,
         manager_factory: @manager_factory, activator: worktree_activator, reporter: reporter
       )
     end
 
     def activation_store
-      @activation_store ||= WorktreeActivationStore.new(state_repository: state_repository, port_allocator: port_allocator)
+      @activation_store ||= Brunch::Worktrees::Activation::Store.new(state_repository: state_repository, port_allocator: port_allocator)
     end
 
     def activation_flow
-      @activation_flow ||= WorktreeActivationFlow.new(
+      @activation_flow ||= Brunch::Worktrees::Activation::Flow.new(
         state_root: state_root, git_repository: git_repository, manager_factory: @manager_factory,
         activation_store: activation_store, compose_renderer: compose_renderer, reporter: reporter
       )
     end
 
     def compose_renderer
-      @compose_renderer ||= ComposeRenderer.new(state_repository, port_allocator, git_repository)
+      @compose_renderer ||= Brunch::Managers::Compose::Renderer.new(state_repository, port_allocator, git_repository)
     end
 
     def branch_reconciler
-      @branch_reconciler ||= BranchReconciler.new(
+      @branch_reconciler ||= Brunch::Branches::Reconciler.new(
         state_repository: state_repository, git_repository: git_repository,
         environment_store: branch_environment_store, deletion_reconciler: branch_deletion_reconciler
       )
     end
 
     def branch_environment_store
-      @branch_environment_store ||= BranchEnvironmentStore.new(state_repository, @manager_factory, reporter)
+      @branch_environment_store ||= Brunch::Branches::EnvironmentStore.new(state_repository, @manager_factory, reporter)
     end
 
     def branch_deletion_reconciler
-      @branch_deletion_reconciler ||= BranchDeletionReconciler.new(
+      @branch_deletion_reconciler ||= Brunch::Branches::Deletion::Reconciler.new(
         repo_root: repo_root, state_repository: state_repository, git_repository: git_repository,
-        environment_store: branch_environment_store, settlement: BranchSettlement, reporter: reporter
+        environment_store: branch_environment_store, settlement: Brunch::Branches::Settlement, reporter: reporter
       )
     end
 
     def reporter = @reporter ||= Reporter.new
 
-    def state_repository = @state_repository ||= StateRepository.new(state_root)
+    def state_repository = @state_repository ||= Brunch::State::Repository.new(state_root)
 
     def state = state_repository.read
 

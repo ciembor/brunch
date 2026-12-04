@@ -9,7 +9,7 @@ module Brunch
 
       def self.validate_configuration!(configuration)
         commands = configuration["commands"]
-        raise Errors::ConfigurationError, "command manager requires a commands mapping." unless commands.is_a?(Hash)
+        raise Brunch::Runtime::Errors::ConfigurationError, "command manager requires a commands mapping." unless commands.is_a?(Hash)
 
         validate_keys!(commands)
         validate_actions!(commands)
@@ -17,7 +17,7 @@ module Brunch
 
       def self.validate_keys!(commands)
         unknown = commands.keys - COMMAND_KEYS
-        raise Errors::ConfigurationError, "Unknown commands key(s): #{unknown.join(', ')}." unless unknown.empty?
+        raise Brunch::Runtime::Errors::ConfigurationError, "Unknown commands key(s): #{unknown.join(', ')}." unless unknown.empty?
       end
 
       def self.validate_actions!(commands)
@@ -29,14 +29,14 @@ module Brunch
         command = commands[action]
         return if command.is_a?(String) && !command.empty?
 
-        raise Errors::ConfigurationError, "command manager requires commands.#{action}."
+        raise Brunch::Runtime::Errors::ConfigurationError, "command manager requires commands.#{action}."
       end
 
       def self.validate_optional_command!(commands, action)
         command = commands.fetch(action, :missing)
         return if command == :missing || command.is_a?(String)
 
-        raise Errors::ConfigurationError, "commands.#{action} must be a string."
+        raise Brunch::Runtime::Errors::ConfigurationError, "commands.#{action} must be a string."
       end
 
       def create(entry) = !command?("create") || run("create", entry)
@@ -79,7 +79,7 @@ module Brunch
 
       def run(action, entry, arguments = [])
         command = configuration.fetch("commands")[action]
-        raise Errors::OperationError, "Missing commands.#{action} for the command manager." unless command
+        raise Brunch::Runtime::Errors::OperationError, "Missing commands.#{action} for the command manager." unless command
 
         system(environment(entry), "sh", "-lc", command, "brunch", *arguments, chdir: self.class.directory(entry))
       end
