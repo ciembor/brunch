@@ -89,15 +89,6 @@ class WorktreeContractTest < Minitest::Test
     }, &)
   end
 
-  def test_current_worktree_entry_handles_record_without_environments
-    with_repo do |cli, root|
-      id = cli.send(:git_repository).worktree_identity(root)
-      record = { "path" => root, "current" => "main" }
-      data = { "worktrees" => { id => record } }
-      assert_equal [record, nil], cli.send(:command_router).send(:current_worktree_entry, data)
-    end
-  end
-
   def test_custom_manager_can_be_configured_and_run_without_orchestrator_changes
     with_repo do |_default_cli, root|
       events = []

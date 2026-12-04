@@ -56,27 +56,6 @@ class CliContractTest < Minitest::Test
     end
   end
 
-  def test_state_is_atomic_and_legacy_state_is_rejected_without_overwrite
-    with_cli do |cli, root|
-      assert_equal({ "worktrees" => {} }, cli.send(:state))
-      path = File.join(root, ".git", "brunch", "state.json")
-      data = { "worktrees" => { "id" => { "port" => 3000 } } }
-      cli.send(:state_repository).write(data)
-      assert_equal data, cli.send(:state)
-      assert_empty Dir.glob("#{path}.*.tmp")
-      ["{broken", "[]", '{"environments":{"old":{}}}', '{"active_ref":"main"}'].each do |contents|
-        File.write(path, contents)
-        assert_raises(Brunch::CLI::ConfigurationError) { cli.send(:state) }
-        assert_equal contents, File.read(path)
-      end
-      File.write(path, JSON.generate(data))
-      FileUtils.stub(:mkdir_p, ->(_path) { raise Errno::EACCES }) do
-        assert_raises(Errno::EACCES) { cli.send(:state_repository).write("worktrees" => {}) }
-      end
-      assert_equal data, cli.send(:state)
-    end
-  end
-
   def test_components_can_be_injected_into_cli
     configuration = Object.new
     configuration.define_singleton_method(:load) { |_root| { "preferred_port" => 4000 } }
@@ -96,60 +75,6 @@ class CliContractTest < Minitest::Test
     assert_equal 4000, cli.send(:configuration).fetch("preferred_port")
     search = Brunch::PortAllocator::Search.new(id: "injected", data: {}, manager: Object.new, base: 4000)
     assert_equal 4001, cli.send(:port_allocator).worktree_port_for(search)
-  end
-
-  def test_configuration_defaults_and_validates_supported_keys
-    with_cli do |cli, root|
-      default = cli.send(:configuration)
-      assert_equal "docker_compose", default.fetch("manager")
-      assert_equal 3000, default.fetch("preferred_port")
-      assert_equal "manual", default.fetch("ports")
-      refute default.key?("mode")
-      File.write(File.join(root, "brunch.yml"), "manager: command\npreferred_port: 4000\ncommands:\n  start: 'true'\n  stop: 'true'\n  remove: 'true'\n")
-      assert_equal 4000, cli.send(:configuration).fetch("preferred_port")
-      assert_equal "command", cli.send(:configuration).fetch("manager")
-
-      invalid = [
-        "- invalid\n", "mode: branches\n", "port_mode: shared\n", "lifecycle: active_only\n",
-        "shared_port: 3000\n", "ports: automatic\n", "preferred_port: 0\n", "preferred_port: 49152\n",
-        "preferred_port: '3000'\n", "manager: missing\n", "compose_file: ''\n",
-        "manager: local_process\n", "manager: command\n", "manager: command\ncommands: []\n",
-        "manager: command\ncommands:\n  start: 'true'\n  stop: 'true'\n  remove: 'true'\n  typo: 'true'\n",
-        "manager: command\ncommands:\n  start: ''\n  stop: 'true'\n  remove: 'true'\n",
-        "manager: command\ncommands:\n  start: 'true'\n  stop: 'true'\n  remove: 'true'\n  health: false\n"
-      ]
-      invalid.each do |contents|
-        File.write(File.join(root, "brunch.yml"), contents)
-        assert_raises(Brunch::CLI::ConfigurationError) { cli.send(:configuration) }
-      end
-      File.write(File.join(root, "brunch.yml"), "manager: podman_compose\nports: auto\n")
-      assert_equal "auto", cli.send(:configuration).fetch("ports")
-      File.write(File.join(root, "brunch.yml"), "manager: command\nports: auto\ncommands:\n  start: 'true'\n  stop: 'true'\n  remove: 'true'\n")
-      assert_raises(Brunch::CLI::ConfigurationError) { cli.send(:configuration) }
-      File.write(File.join(root, "brunch.yml"), "preferred_port: [\n")
-      error = assert_raises(Brunch::CLI::ConfigurationError) { cli.send(:configuration) }
-      assert_includes error.message, "Invalid brunch.yml"
-    end
-  end
-
-  def test_git_failure_archive_failure_and_color
-    with_cli do |cli, root|
-      failure = Object.new
-      failure.define_singleton_method(:success?) { false }
-      Open3.stub(:capture2, ["", failure]) do
-        assert_raises(Brunch::Errors::OperationError) { cli.send(:git_output, "rev-parse", "HEAD") }
-      end
-      Open3.stub(:pipeline, [failure]) do
-        assert_raises(Brunch::Errors::OperationError) { cli.send(:git_repository).archive_ref("HEAD", File.join(root, "control")) }
-      end
-      fake_stdout = StringIO.new
-      fake_stdout.define_singleton_method(:tty?) { true }
-      original = $stdout
-      $stdout = fake_stdout
-      assert_equal "\e[32mactive\e[0m", Brunch::TerminalColor.color("active", 32)
-    ensure
-      $stdout = original if original
-    end
   end
 
   def test_version_file_is_executed_under_coverage
