@@ -23,7 +23,10 @@ class ManagersContractTest < Minitest::Test
       assert_equal({ "BRUNCH_REF" => "topic", "BRUNCH_PORT" => "31234", "BRUNCH_PROJECT" => "brunch-topic",
                      "BRUNCH_SNAPSHOT" => entry.fetch("snapshot") }, manager.environment(entry))
       assert manager.create(entry)
+      assert_raises(NotImplementedError) { manager.start(entry) }
+      assert_raises(NotImplementedError) { manager.stop(entry) }
       manager.define_singleton_method(:start) { |_entry| :started }
+      manager.define_singleton_method(:stop) { |_entry| true }
       assert_equal :started, manager.resume(entry)
       assert_equal "unknown", manager.status(entry)
       refute manager.healthy?(entry)

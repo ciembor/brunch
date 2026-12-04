@@ -92,6 +92,10 @@ module Brunch
 
       def create(_entry) = true
 
+      def start(_entry)
+        raise NotImplementedError
+      end
+
       def prepare_environment(_entry, **_options) = true
 
       def resume(entry, &) = start(entry, &)
@@ -115,7 +119,9 @@ module Brunch
 
       def self.port_available?(port, protocol: "tcp", host_ip: "") = PortProbe.new(port, protocol, host_ip).available?
 
-      def stop(_entry) = true
+      def stop(_entry)
+        raise NotImplementedError
+      end
 
       def status(_entry) = "unknown"
 
@@ -150,17 +156,14 @@ module Brunch
       end
     end
 
-    class DockerCompose < Base
+    # Shared lifecycle and rendering operations for Compose engines.
+    class ComposeManager < Base
       def prepare_environment(entry, auto_ports:)
         self.class.prepare_environment(entry, auto_ports: auto_ports)
       end
 
       def self.prepare_environment(entry, auto_ports:)
         ComposePreparation.new(entry, auto_ports).prepare
-      end
-
-      def available?
-        system("docker", "info", out: File::NULL, err: File::NULL)
       end
 
       def start(entry) = compose(entry, "up", "--detach", "--build", "--remove-orphans")
@@ -180,13 +183,6 @@ module Brunch
         return "unavailable" unless available?
 
         healthy?(entry) ? "running" : "stopped"
-      end
-
-      def healthy?(entry)
-        return false unless available?
-
-        output, status = Open3.capture2(*self.class.compose_commands(entry).command("ps", "--status", "running", "--quiet"))
-        status.success? && !output.strip.empty?
       end
 
       def logs(entry, *arguments)
@@ -227,11 +223,7 @@ module Brunch
         true
       end
 
-      def self.compose_commands(entry) = ComposeCommands::Docker.new(entry)
-
       private
-
-      def ports_command = ["docker", "ps", "--format", "{{.Ports}}"]
 
       def compose(entry, *arguments)
         builder = self.class.compose_commands(entry)
@@ -239,7 +231,26 @@ module Brunch
       end
     end
 
-    class PodmanCompose < DockerCompose
+    class DockerCompose < ComposeManager
+      def available?
+        system("docker", "info", out: File::NULL, err: File::NULL)
+      end
+
+      def healthy?(entry)
+        return false unless available?
+
+        output, status = Open3.capture2(*self.class.compose_commands(entry).command("ps", "--status", "running", "--quiet"))
+        status.success? && !output.strip.empty?
+      end
+
+      def self.compose_commands(entry) = ComposeCommands::Docker.new(entry)
+
+      private
+
+      def ports_command = ["docker", "ps", "--format", "{{.Ports}}"]
+    end
+
+    class PodmanCompose < ComposeManager
       def available?
         system("podman", "info", out: File::NULL, err: File::NULL)
       end
