@@ -508,8 +508,10 @@ manager-specific configuration validation. Operations acquire locks in this orde
 branch, worktree, then state. Never acquire an earlier lock while holding a
 later one.
 The state lock protects short read-modify-write transactions; manager stop
-commands run while holding the relevant worktree lock, outside the global state
-lock. State writes use a unique temporary file, synchronize its contents, rename
+commands and port availability probes run while holding the relevant worktree
+lock, outside the global state lock. Port reservations are checked again against
+the latest state before committing, and a conflicting new reservation is retried.
+State writes use a unique temporary file, synchronize its contents, rename
 it atomically, and synchronize the containing directory where supported.
 
 ```bash
