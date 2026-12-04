@@ -52,7 +52,24 @@ class CliContractTest < Minitest::Test
       Dir.mkdir(subdirectory)
       Dir.chdir(subdirectory)
       assert_equal 0, cli.start(["version"])
+      assert_equal subdirectory, Dir.pwd
+      result = 7
+      assert_equal 7, cli.start(["status"])
       assert_equal root, Dir.pwd
+    end
+  end
+
+  def test_version_works_outside_a_git_repository
+    Dir.mktmpdir("brunch-version-test") do |directory|
+      root = File.realpath(directory)
+      Dir.chdir(root) do
+        %w[version --version -v].each do |option|
+          output, error = capture_io { assert_equal 0, Brunch::CLI.start([option]) }
+          assert_equal "#{Brunch::VERSION}\n", output
+          assert_empty error
+          assert_equal root, Dir.pwd
+        end
+      end
     end
   end
 

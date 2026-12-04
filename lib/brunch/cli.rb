@@ -23,6 +23,8 @@ module Brunch
     def self.start(arguments) = new.start(arguments)
 
     def start(arguments)
+      return print_version if arguments.one? && %w[version --version -v].include?(arguments.first)
+
       ensure_repository_directory
       dispatch(arguments)
     rescue ConfigurationError, OperationError => error
@@ -31,6 +33,11 @@ module Brunch
 
     private
 
+    def print_version
+      puts Brunch::VERSION
+      0
+    end
+
     def ensure_repository_directory
       Dir.chdir(repo_root) unless Dir.pwd == repo_root
     end
@@ -38,7 +45,6 @@ module Brunch
     def dispatch(arguments)
       case arguments
       in ["install"] then Brunch::Git::Hooks.install
-      in ["version"] | ["--version"] | ["-v"] then puts Brunch::VERSION
       else
         reconcile_before_command(arguments)
         return worktree_command(arguments)
