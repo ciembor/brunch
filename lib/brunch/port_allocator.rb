@@ -24,7 +24,6 @@ module Brunch
 
     Reservation = Struct.new(:id, :data, :manager, :mappings, keyword_init: true)
     ReservationState = Struct.new(:record, :known, :reserved, :used, keyword_init: true)
-    Candidate = Struct.new(:state, :mapping)
 
     def worktree_port_for(search)
       search => { id:, data:, extra_reserved: }
@@ -52,7 +51,7 @@ module Brunch
 
     def reserve_compose_ports(reservation)
       state = reservation_state(reservation)
-      assignments = reservation.mappings.map { |mapping| assign_mapping(reservation, Candidate.new(state, mapping)) }
+      assignments = reservation.mappings.map { |mapping| assign_mapping(reservation, state, mapping) }
       self.class.save_assignments(state.record, assignments)
     end
 
@@ -64,15 +63,13 @@ module Brunch
       ReservationState.new(record: record, known: Array(record["ports"]), reserved: reserved, used: Set.new)
     end
 
-    def assign_mapping(reservation, candidate)
-      candidate => { state:, mapping: }
-      host = self.class.reusable_host(candidate) || select_host(reservation, candidate)
+    def assign_mapping(reservation, state, mapping)
+      host = self.class.reusable_host(state, mapping) || select_host(reservation, state, mapping)
       state.used.add(host)
       mapping.merge("host" => host)
     end
 
-    def self.reusable_host(candidate)
-      candidate => { state:, mapping: }
+    def self.reusable_host(state, mapping)
       state => { known:, reserved:, used: }
       host = known_host(known, mapping)
       host unless used.include?(host) || reserved.include?(host)
@@ -82,17 +79,16 @@ module Brunch
       known.find { |item| ComposePorts.key(item) == ComposePorts.key(mapping) }&.fetch("host")
     end
 
-    def select_host(reservation, candidate)
+    def select_host(reservation, state, mapping)
       allocator = self.class
-      search = allocator.search_for(reservation, candidate)
-      return search.base if allocator.preferred_available?(search, candidate.state)
+      search = allocator.search_for(reservation, state, mapping)
+      return search.base if allocator.preferred_available?(search, state)
 
       worktree_port_for(search)
     end
 
-    def self.search_for(reservation, candidate)
+    def self.search_for(reservation, state, mapping)
       reservation => { id:, data:, manager: }
-      candidate => { state:, mapping: }
       base, protocol, host_ip = mapping.values_at("published", "protocol", "host_ip")
       Search.new(id: id, data: data, manager: manager, base: base, protocol: protocol, host_ip: host_ip,
                  extra_reserved: state.used.to_a)

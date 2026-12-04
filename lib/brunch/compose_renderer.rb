@@ -5,9 +5,9 @@ require "yaml"
 
 module Brunch
   # Renders Compose and persists the host ports assigned to one worktree.
+  # Rendering passes three ordinary arguments; a wrapper would carry no behavior.
+  # :reek:DataClump
   class ComposeRenderer
-    RenderRequest = Struct.new(:path, :entry, :manager)
-
     def initialize(state_repository, port_allocator, git_repository)
       @state_repository = state_repository
       @port_allocator = port_allocator
@@ -15,15 +15,14 @@ module Brunch
     end
 
     def render(path, entry, manager)
-      perform_render(RenderRequest.new(path, entry, manager))
+      perform_render(path, entry, manager)
     rescue Psych::Exception => error
       raise Errors::ConfigurationError, "Could not parse rendered Compose configuration: #{error.message}"
     end
 
-    def perform_render(request)
-      request => { entry: }
-      document = load_document(request)
-      assignments = assign_ports(request, document)
+    def perform_render(path, entry, manager)
+      document = load_document(entry, manager)
+      assignments = assign_ports(path, manager, document)
       ComposePorts.rewrite(document, assignments)
       persist_render(entry, document, assignments)
     end
@@ -33,25 +32,20 @@ module Brunch
       writer.update_entry(entry, writer.write_document(entry, document), assignments)
     end
 
-    def load_document(request)
-      request => { entry:, manager: }
+    def load_document(entry, manager)
       rendered, error = manager.render_compose(entry)
       raise Errors::OperationError, "Could not render #{entry.fetch('compose_file')}: #{error.strip}" unless rendered
 
       YAML.safe_load(rendered, permitted_classes: [], aliases: false)
     end
 
-    def assign_ports(request, document)
+    def assign_ports(path, manager, document)
       mappings = ComposePorts.extract(document)
       @state_repository.with_state_lock do |data|
-        @port_allocator.reserve_compose_ports(reservation_for(request, data, mappings))
+        id = @git_repository.worktree_identity(path)
+        reservation = PortAllocator::Reservation.new(id: id, data: data, manager: manager, mappings: mappings)
+        @port_allocator.reserve_compose_ports(reservation)
       end
-    end
-
-    def reservation_for(request, data, mappings)
-      request => { path:, manager: }
-      id = @git_repository.worktree_identity(path)
-      PortAllocator::Reservation.new(id: id, data: data, manager: manager, mappings: mappings)
     end
 
     def self.write_document(entry, document)

@@ -6,9 +6,10 @@ module Brunch
   # Reads the resolved Compose model produced by `compose config` and changes
   # only published host ports. Keeping this separate from the source YAML lets
   # Brunch use existing Compose projects without asking them to add variables.
+  # Parser helpers share service and port inputs without needing a value object.
+  # :reek:DataClump
   module ComposePorts
     PORT_RANGE = (1..65_535)
-    PortSpecification = Struct.new(:service, :port)
 
     module_function
 
@@ -27,7 +28,7 @@ module Brunch
     def extract_service(service, definition)
       return [] unless definition.is_a?(Hash)
 
-      Array(definition["ports"]).filter_map { |port| published_mapping(PortSpecification.new(service, port)) }
+      Array(definition["ports"]).filter_map { |port| published_mapping(service, port) }
     end
 
     def rewrite(document, assignments)
@@ -43,7 +44,7 @@ module Brunch
     end
 
     def rewrite_service_port(service, port, indexed)
-      mapping = published_mapping(PortSpecification.new(service, port))
+      mapping = published_mapping(service, port)
       return port unless mapping
 
       rewrite_port(port, mapping, indexed.fetch(key(mapping)))
@@ -54,27 +55,23 @@ module Brunch
        mapping.fetch("published")]
     end
 
-    def published_mapping(specification)
-      return short_mapping(specification) if specification.port.is_a?(String)
+    def published_mapping(service, port)
+      return short_mapping(service, port) if port.is_a?(String)
 
-      long_mapping(specification)
+      long_mapping(service, port)
     end
 
-    def long_mapping(specification)
-      port = specification.port
-
-      raise Errors::ConfigurationError, "Unsupported Compose port for #{specification.service}." unless port.is_a?(Hash)
+    def long_mapping(service, port)
+      raise Errors::ConfigurationError, "Unsupported Compose port for #{service}." unless port.is_a?(Hash)
 
       published_value = port["published"]
       return unless port.key?("published") && !published_value.to_s.empty?
 
-      long_mapping_values(specification, published_value)
+      long_mapping_values(service, port, published_value)
     end
     private_class_method :published_mapping
 
-    def long_mapping_values(specification, published_value)
-      service = specification.service
-      port = specification.port
+    def long_mapping_values(service, port, published_value)
       { "service" => service.to_s, "target" => integer(port["target"], "container port for #{service}"),
         "protocol" => validated_protocol(port.fetch("protocol", "tcp"), service),
         "host_ip" => port.fetch("host_ip", "").to_s,
@@ -100,9 +97,8 @@ module Brunch
     end
     private_class_method :rewrite_port
 
-    def short_mapping(specification)
-      service = specification.service
-      parts, protocol = parsed_short_port(specification)
+    def short_mapping(service, port)
+      parts, protocol = parsed_short_port(service, port)
       target, published, host_ip = short_port_parts(parts, service)
       normalized_protocol = validated_protocol(protocol || "tcp", service)
 
@@ -111,11 +107,10 @@ module Brunch
     end
     private_class_method :short_mapping
 
-    def parsed_short_port(specification)
-      port = specification.port
+    def parsed_short_port(service, port)
       value, protocol = port.split("/", 2)
       parts = value.split(":")
-      raise Errors::ConfigurationError, "Unsupported Compose port for #{specification.service}: #{port.inspect}." unless (2..3).cover?(parts.length)
+      raise Errors::ConfigurationError, "Unsupported Compose port for #{service}: #{port.inspect}." unless (2..3).cover?(parts.length)
 
       [parts, protocol]
     end
