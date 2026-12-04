@@ -98,6 +98,45 @@ class WorktreeContractTest < Minitest::Test
     end
   end
 
+  def test_custom_manager_can_be_configured_and_run_without_orchestrator_changes
+    with_repo do |_default_cli, root|
+      events = []
+      manager_class = Class.new(Brunch::Managers::Base) do
+        define_singleton_method(:configuration_keys) { ["test_option"] }
+        define_singleton_method(:validate_configuration!) do |value|
+          raise Brunch::Errors::ConfigurationError, "test_option is required." unless value["test_option"] == "enabled"
+        end
+        define_method(:start) do |_entry|
+          events << :start
+          true
+        end
+        define_method(:stop) do |_entry|
+          events << :stop
+          true
+        end
+        define_method(:remove) do |entry|
+          events << :remove
+          super(entry)
+        end
+      end
+      registry = Brunch::Managers::MANAGER_TYPES.merge("test" => manager_class)
+      configuration = Brunch::Configuration.new(manager_types: registry)
+      factory = Object.new
+      factory.define_singleton_method(:build) { |value| Brunch::Managers.build(value, registry) }
+      cli = Brunch::CLI.new(configuration: configuration, manager_factory: factory)
+
+      File.write(File.join(root, "brunch.yml"), "manager: test\ntest_option: disabled\n")
+      assert_raises(Brunch::Errors::ConfigurationError) { configuration.load(root) }
+      File.write(File.join(root, "brunch.yml"), "manager: test\ntest_option: enabled\n")
+      assert_equal "enabled", configuration.load(root).fetch("test_option")
+      assert_equal 0, cli.start(["activate"])
+      assert_equal 0, cli.start(["stop"])
+      assert_equal 0, cli.start(["worktree-event", "worktree-removed", root])
+      assert_equal %i[start stop remove stop], events
+      assert_empty cli.send(:state).fetch("worktrees")
+    end
+  end
+
   def test_dispatch_covers_worktree_commands_and_rejects_other_branch
     with_repo do |cli, root|
       calls = []

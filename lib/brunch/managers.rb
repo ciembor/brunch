@@ -84,6 +84,12 @@ module Brunch
     class Base
       attr_reader :configuration
 
+      def self.supports_auto_ports? = false
+
+      def self.configuration_keys = []
+
+      def self.validate_configuration!(_configuration) = true
+
       def initialize(configuration)
         @configuration = configuration
       end
@@ -158,6 +164,15 @@ module Brunch
 
     # Shared lifecycle and rendering operations for Compose engines.
     class ComposeManager < Base
+      def self.supports_auto_ports? = true
+
+      def self.validate_configuration!(configuration)
+        compose_file = configuration["compose_file"]
+        return if compose_file.is_a?(String) && !compose_file.empty?
+
+        raise Errors::ConfigurationError, "compose_file must be a non-empty string."
+      end
+
       def prepare_environment(entry, auto_ports:)
         self.class.prepare_environment(entry, auto_ports: auto_ports)
       end
@@ -271,6 +286,13 @@ module Brunch
     end
 
     class LocalProcess < Base
+      def self.validate_configuration!(configuration)
+        command = configuration["command"]
+        return if command.is_a?(String) && !command.empty?
+
+        raise Errors::ConfigurationError, "local_process manager requires a non-empty command."
+      end
+
       def start(entry)
         LocalProcessLauncher.new(entry, configuration, environment(entry)).start
         yield entry if block_given?
@@ -299,6 +321,40 @@ module Brunch
     # Runs project-provided commands, making Brunch compatible with tools such
     # as Podman, Kubernetes wrappers, Foreman, or custom process supervisors.
     class Command < Base
+      COMMAND_KEYS = %w[create start stop remove status health logs].freeze
+
+      def self.validate_configuration!(configuration)
+        commands = configuration["commands"]
+        raise Errors::ConfigurationError, "command manager requires a commands mapping." unless commands.is_a?(Hash)
+
+        validate_keys!(commands)
+        validate_actions!(commands)
+      end
+
+      def self.validate_keys!(commands)
+        unknown = commands.keys - COMMAND_KEYS
+        raise Errors::ConfigurationError, "Unknown commands key(s): #{unknown.join(', ')}." unless unknown.empty?
+      end
+
+      def self.validate_actions!(commands)
+        %w[start stop remove].each { |action| validate_required_command!(commands, action) }
+        %w[create status health logs].each { |action| validate_optional_command!(commands, action) }
+      end
+
+      def self.validate_required_command!(commands, action)
+        command = commands[action]
+        return if command.is_a?(String) && !command.empty?
+
+        raise Errors::ConfigurationError, "command manager requires commands.#{action}."
+      end
+
+      def self.validate_optional_command!(commands, action)
+        command = commands.fetch(action, :missing)
+        return if command == :missing || command.is_a?(String)
+
+        raise Errors::ConfigurationError, "commands.#{action} must be a string."
+      end
+
       def create(entry) = !command?("create") || run("create", entry)
       def start(entry) = run("start", entry)
       def stop(entry) = run("stop", entry)
@@ -352,9 +408,9 @@ module Brunch
     MANAGER_TYPES = { "docker_compose" => DockerCompose, "podman_compose" => PodmanCompose,
                       "local_process" => LocalProcess, "command" => Command }.freeze
 
-    def build(configuration)
+    def build(configuration, manager_types = MANAGER_TYPES)
       manager = configuration.fetch("manager")
-      type = MANAGER_TYPES[manager]
+      type = manager_types[manager]
       raise Errors::OperationError, "Unknown Brunch manager: #{manager}." unless type
 
       type.new(configuration)
