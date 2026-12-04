@@ -3,6 +3,50 @@
 require_relative "../../support/worktree_contract_support"
 
 class WorktreeMaintenanceTest < WorktreeContractSupport
+  def test_move_checkpoints_each_stopped_environment_before_the_next_stop
+    with_repo do |cli, root|
+      manager = ManagerDouble.new
+      Brunch::Managers.stub(:build, manager) do
+        lifecycle = cli.send(:environment_lifecycle)
+        lifecycle.activate(root)
+        assert system("git", "-C", root, "switch", "--quiet", "-c", "feature")
+        lifecycle.activate(root)
+        cli.send(:state_repository).with_state_lock do |data|
+          data.fetch("worktrees").values.first.fetch("environments").fetch("main")["status"] = "running"
+        end
+        initial_main_stops = manager.events.count([:stop, "main"])
+        destination = File.join(root, "moved")
+        Dir.mkdir(destination)
+        failed_once = false
+        manager.define_singleton_method(:stop) do |entry|
+          events << [:stop, entry.fetch("ref")]
+          if entry.fetch("ref") == "feature" && !failed_once
+            failed_once = true
+            false
+          else
+            true
+          end
+        end
+        activator = cli.send(:worktree_activator)
+        activator.stub(:activate, true) do
+          assert_raises(Brunch::Errors::OperationError) { lifecycle.move(root, destination) }
+          record = cli.send(:state).fetch("worktrees").values.first
+          assert_equal "stopped", record.fetch("environments").fetch("main").fetch("status")
+          assert_equal "running", record.fetch("environments").fetch("feature").fetch("status")
+          assert_equal root, record.fetch("path")
+
+          lifecycle.move(root, destination)
+          moved = cli.send(:state).fetch("worktrees").values.first
+          assert_equal destination, moved.fetch("path")
+          statuses = moved.fetch("environments").values.map { |entry| entry.fetch("status") }
+          assert_equal %w[stopped stopped], statuses
+          assert_equal initial_main_stops + 1, manager.events.count([:stop, "main"])
+          assert_equal 2, manager.events.count([:stop, "feature"])
+        end
+      end
+    end
+  end
+
   def test_stop_runs_manager_outside_global_state_lock
     with_repo do |cli, root|
       manager = ManagerDouble.new

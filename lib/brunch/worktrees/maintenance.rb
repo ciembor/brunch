@@ -89,17 +89,21 @@ module Brunch
 
       def move_locked(move)
         record = @state_repository.read.fetch("worktrees").fetch(move.id)
-        record.fetch("environments").each_value { |entry| stop_for_move(entry) }
+        record.fetch("environments").each { |ref, entry| stop_for_move(move, ref, entry) }
         @state_repository.with_state_lock { |locked| move.update_record(locked) }
       end
 
-      def stop_for_move(entry)
+      def stop_for_move(move, ref, entry)
         return unless entry["status"] == "running"
 
-        return if @manager_factory.build(entry.fetch("configuration")).stop(entry)
+        unless @manager_factory.build(entry.fetch("configuration")).stop(entry)
+          raise Brunch::Runtime::Errors::OperationError,
+                "Could not stop environment during worktree move."
+        end
 
-        raise Brunch::Runtime::Errors::OperationError,
-              "Could not stop environment during worktree move."
+        @state_repository.with_state_lock do |data|
+          Brunch::State::WorktreeRecord.new(data.fetch("worktrees").fetch(move.id)).environment(ref).mark_stopped!
+        end
       end
 
       def repair(path)
