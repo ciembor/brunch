@@ -8,7 +8,8 @@ class PreCommitHookTest < Minitest::Test
   INSTALLER = File.expand_path("../../bin/install-pre-commit", __dir__)
 
   def with_repository
-    Dir.mktmpdir("brunch-pre-commit-test") do |directory|
+    directory = Dir.mktmpdir("brunch-pre-commit-test")
+    begin
       root = File.join(directory, "main")
       Dir.mkdir(root)
       git!(root, "init", "--quiet")
@@ -20,6 +21,8 @@ class PreCommitHookTest < Minitest::Test
       git!(root, "add", ".")
       git!(root, "commit", "--quiet", "-m", "initial")
       yield root, directory
+    ensure
+      FileUtils.rm_rf(directory)
     end
   end
 

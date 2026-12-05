@@ -509,30 +509,32 @@ class ManagersContractTest < Minitest::Test
       tracked = entry.merge("pid" => 123, "process_started" => "original")
       process = { started: "replacement", group: 123, state: "S" }
       signals = []
-      Process.stub(:kill, lambda { |signal, pid|
-        signals << [signal, pid]
-        1
-      }) do
-        Brunch::ProcessInspector.stub(:process_info, ->(_pid) { process }) do
-          refute manager.stop(tracked)
-          refute manager.healthy?(tracked)
-          assert_equal [[0, -123]], signals
+      Brunch::ProcessInspector.stub(:live_group?, false) do
+        Process.stub(:kill, lambda { |signal, pid|
+          signals << [signal, pid]
+          1
+        }) do
+          Brunch::ProcessInspector.stub(:process_info, ->(_pid) { process }) do
+            refute manager.stop(tracked)
+            refute manager.healthy?(tracked)
+            assert_equal [[0, -123]], signals
 
-          signals.clear
-          process[:started] = "original"
-          process[:group] = 456
-          refute manager.stop(tracked)
-          refute manager.healthy?(tracked)
-          assert_equal [[0, -123]], signals
+            signals.clear
+            process[:started] = "original"
+            process[:group] = 456
+            refute manager.stop(tracked)
+            refute manager.healthy?(tracked)
+            assert_equal [[0, -123]], signals
 
-          signals.clear
-          process[:group] = 123
-          refute manager.stop(entry.merge("pid" => 123))
-          refute manager.healthy?(entry.merge("pid" => 123))
-          assert_equal "unknown", manager.status(entry.merge("pid" => 123))
-          process[:started] = "replacement"
-          assert_equal "stopped", manager.status(tracked)
-          assert_equal [[0, -123], [0, 123]], signals
+            signals.clear
+            process[:group] = 123
+            refute manager.stop(entry.merge("pid" => 123))
+            refute manager.healthy?(entry.merge("pid" => 123))
+            assert_equal "unknown", manager.status(entry.merge("pid" => 123))
+            process[:started] = "replacement"
+            assert_equal "stopped", manager.status(tracked)
+            assert_equal [[0, -123], [0, 123]], signals
+          end
         end
       end
     end
@@ -613,19 +615,21 @@ class ManagersContractTest < Minitest::Test
       assert_equal "stopped", manager.status(entry)
 
       Brunch::ProcessInspector.stub(:process_info, nil) do
-        Process.stub(:kill, ->(_signal, _pid) { raise Errno::ESRCH }) do
-          assert manager.stop(tracked)
-          assert_equal "stopped", manager.status(entry.merge("pid" => 123))
-        end
-        Process.stub(:kill, ->(_signal, _pid) { raise Errno::EPERM }) do
-          refute manager.stop(tracked)
-        end
-        Process.stub(:kill, ->(_signal, _pid) { 1 }) do
-          refute manager.stop(tracked)
-        end
-        refute manager.healthy?(tracked)
-        Brunch::LocalProcessState.stub(:live_group?, true) do
-          refute manager.stop(entry.merge("pid" => 123))
+        Brunch::ProcessInspector.stub(:live_group?, false) do
+          Process.stub(:kill, ->(_signal, _pid) { raise Errno::ESRCH }) do
+            assert manager.stop(tracked)
+            assert_equal "stopped", manager.status(entry.merge("pid" => 123))
+          end
+          Process.stub(:kill, ->(_signal, _pid) { raise Errno::EPERM }) do
+            refute manager.stop(tracked)
+          end
+          Process.stub(:kill, ->(_signal, _pid) { 1 }) do
+            refute manager.stop(tracked)
+          end
+          refute manager.healthy?(tracked)
+          Brunch::LocalProcessState.stub(:live_group?, true) do
+            refute manager.stop(entry.merge("pid" => 123))
+          end
         end
       end
 
@@ -647,19 +651,18 @@ class ManagersContractTest < Minitest::Test
       tracked = entry.merge("pid" => 123, "process_started" => "original")
       process = { started: "original", group: 123, state: "S" }
       signals = []
-      checks = 0
+      group_checks = [true, false]
       manager.define_singleton_method(:sleep) { |_seconds| nil }
       Brunch::ProcessInspector.stub(:process_info, ->(_pid) { process }) do
-        Process.stub(:kill, lambda { |signal, pid|
-          signals << [signal, pid]
-          checks += 1 if signal.eql?(0)
-          raise Errno::ESRCH if checks == 3
-
-          1
-        }) do
-          assert manager.stop(tracked)
+        Brunch::ProcessInspector.stub(:live_group?, ->(_pid) { group_checks.shift }) do
+          Process.stub(:kill, lambda { |signal, pid|
+            signals << [signal, pid]
+            1
+          }) do
+            assert manager.stop(tracked)
+          end
         end
-        assert_equal [["TERM", -123], [0, -123]], signals
+        assert_equal [["TERM", -123], [0, -123], [0, -123]], signals
 
         Brunch::ProcessInspector.stub(:live_group?, true) do
           Process.stub(:kill, ->(_signal, _pid) { 1 }) do
