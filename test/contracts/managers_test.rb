@@ -637,9 +637,9 @@ class ManagersContractTest < Minitest::Test
       Brunch::ProcessInspector.stub(:process_info, ->(_pid) { process }) do
         Process.stub(:kill, ->(_signal, _pid) { raise Errno::ESRCH }) do
           assert manager.stop(tracked)
+          process[:state] = "Z"
+          assert manager.stop(tracked)
         end
-        process[:state] = "Z"
-        assert manager.stop(tracked)
         refute manager.healthy?(tracked)
       end
     end
