@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "yaml"
+require "json"
 
 module Brunch
   module Runtime
@@ -19,7 +20,7 @@ module Brunch
       def load(root)
         configured = self.class.read_configuration(root)
         validate_configuration!(configured)
-        DEFAULTS.merge(configured)
+        JSON.parse(JSON.generate(DEFAULTS.merge(configured)), freeze: true)
       rescue Psych::Exception => error
         raise Brunch::Runtime::Errors::ConfigurationError, "Invalid brunch.yml: #{error.message}"
       end

@@ -4,7 +4,23 @@ module Brunch
   module Branches
     module Deletion
       # Tracks one settlement attempt across the branch lock.
-      SettlementRequest = Struct.new(:ref, :token, :deletion) do
+      class SettlementRequest
+        attr_reader :ref, :token, :deletion
+
+        def initialize(ref:, token:, deletion: nil)
+          @ref = ref.dup.freeze
+          @token = token&.dup&.freeze
+          @deletion = deletion
+          freeze
+        end
+
+        def ==(other) = other.instance_of?(self.class) && [ref, token, deletion] == [other.ref, other.token, other.deletion]
+        alias eql? ==
+
+        def hash = [self.class, ref, token, deletion].hash
+
+        def with_deletion(deletion) = self.class.new(ref: ref, token: token, deletion: deletion)
+
         def valid? = deletion.value && (token.nil? || deletion.token == token)
 
         def clear_from(data) = deletion.clear_from(data)

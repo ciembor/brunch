@@ -200,7 +200,7 @@ class WorktreePortsTest < WorktreeContractSupport
       assignments = Brunch::PortAllocator.new.reserve_compose_ports(request)
       hosts = assignments.map { |mapping| mapping.fetch("host") }
       assert_equal [3000, 3002], hosts
-      assert_equal 2, data.fetch("worktrees").fetch("current").fetch("ports").length
+      assert_equal 1, data.fetch("worktrees").fetch("current").fetch("ports").length
     end
   end
 
@@ -217,8 +217,8 @@ class WorktreePortsTest < WorktreeContractSupport
 
       assignment = Brunch::PortAllocator.new.reserve_compose_ports(request).fetch(0)
       refute_equal occupied, assignment.fetch("host")
-      assert_equal assignment.fetch("host"), record.fetch("port")
-      assert_equal [assignment], record.fetch("ports")
+      assert_equal occupied, record.fetch("port")
+      assert_equal [mapping.merge("host" => occupied)], record.fetch("ports")
     ensure
       listener&.close
     end
@@ -252,10 +252,10 @@ class WorktreePortsTest < WorktreeContractSupport
       request = Brunch::PortAllocator::Reservation.new(id: "current", data: data, manager: manager, mappings: mappings)
       first = Brunch::PortAllocator.new.reserve_compose_ports(request)
       assert_equal([8080, 8081], first.map { |mapping| mapping.fetch("host") })
-      request.mappings = mappings.reverse
+      request = Brunch::PortAllocator::Reservation.new(id: "current", data: data, manager: manager, mappings: mappings.reverse)
       reordered = Brunch::PortAllocator.new.reserve_compose_ports(request)
       assert_equal([8081, 8080], reordered.map { |mapping| mapping.fetch("host") })
-      assert_equal 2, data.fetch("worktrees").fetch("current").fetch("ports").length
+      assert_empty data.fetch("worktrees").fetch("current").fetch("ports")
     end
   end
 
@@ -285,7 +285,7 @@ class WorktreePortsTest < WorktreeContractSupport
       assert_equal([3000, 8081], repaired.map { |mapping| mapping.fetch("host") })
 
       data.fetch("worktrees")["other"] = { "port" => 3000 }
-      reassigned = Brunch::PortAllocator.new.reserve_compose_ports(request)
+      reassigned = Brunch::PortAllocator.new.reserve_compose_ports(request.with_snapshot(data))
       assert_equal([8080, 8081], reassigned.map { |mapping| mapping.fetch("host") })
     end
   end
@@ -346,7 +346,8 @@ class WorktreePortsTest < WorktreeContractSupport
       assert_includes error.message, "Could not render compose.yaml"
       render_result = ["not: [yaml", nil]
       assert_raises(Brunch::CLI::ConfigurationError) { cli.send(:compose_renderer).render(root, entry, manager) }
-      port_entry = entry.merge("configuration" => {}, "status" => "running",
+      port_entry = entry.merge("source_type" => "worktree", "control" => File.join(root, ".git", "brunch", "controls", "project"),
+                               "configuration" => {}, "status" => "running",
                                "ports" => [{ "service" => "mail", "target" => 8025, "protocol" => "tcp", "host" => 8025 }])
       assert_equal "mail:8025/tcp→8025", Brunch::PortDescription.label(port_entry)
       id = cli.send(:git_repository).worktree_identity(root)

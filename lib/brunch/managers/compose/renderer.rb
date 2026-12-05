@@ -17,22 +17,15 @@ module Brunch
           @manager_factory = manager_factory
         end
 
+        # :reek:TooManyStatements
         def render(path, entry, manager)
-          perform_render(path, entry, manager)
-        rescue Psych::Exception => error
-          raise Brunch::Runtime::Errors::ConfigurationError, "Could not parse rendered Compose configuration: #{error.message}"
-        end
-
-        def perform_render(path, entry, manager)
           document = load_document(entry, manager)
           assignments = assign_ports(path, manager, document)
           Brunch::Ports::ComposeMappings.rewrite(document, assignments)
-          persist_render(entry, document, assignments)
-        end
-
-        def persist_render(entry, document, assignments)
           writer = self.class
           writer.update_entry(entry, writer.write_document(entry, document), assignments)
+        rescue Psych::Exception => error
+          raise Brunch::Runtime::Errors::ConfigurationError, "Could not parse rendered Compose configuration: #{error.message}"
         end
 
         def load_document(entry, manager)
@@ -51,8 +44,7 @@ module Brunch
         end
 
         def reserve_snapshot(reservation)
-          reservation.data = @state_repository.read
-          assignments = @port_allocator.reserve_compose_ports(reservation)
+          assignments = @port_allocator.reserve_compose_ports(reservation.with_snapshot(@state_repository.read))
           @state_repository.with_state_lock { |data| commit_assignments(data, reservation.id, assignments) }
         end
 
@@ -96,7 +88,7 @@ module Brunch
           entry
         end
 
-        private :perform_render, :persist_render, :load_document, :assign_ports, :reservation_for, :active_environment?,
+        private :load_document, :assign_ports, :reservation_for, :active_environment?,
                 :reserve_snapshot, :commit_assignments
       end
     end

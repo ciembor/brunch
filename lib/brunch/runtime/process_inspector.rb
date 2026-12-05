@@ -24,6 +24,19 @@ module Brunch
 
         { parent: parent.to_i, group: group.to_i, started: fields[2, 5].join(" "), state: fields[7], command: fields[8] }
       end
+
+      # :reek:TooManyStatements
+      def live_group?(group)
+        output, status = Open3.capture2("ps", "-e", "-o", "pgid=,stat=", err: File::NULL)
+        return false unless status.success?
+
+        output.lines.any? do |line|
+          recorded_group, state = line.strip.split(/\s+/, 2)
+          recorded_group == group.to_s && state && !state.start_with?("Z")
+        end
+      rescue Errno::ENOENT
+        false
+      end
     end
   end
 end

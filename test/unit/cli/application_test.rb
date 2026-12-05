@@ -42,7 +42,7 @@ class BrunchTest < Minitest::Test
       assert manager.start(entry)
       assert manager.stop(entry)
       assert manager.remove(entry)
-      refute_path_exists snapshot
+      assert_path_exists snapshot
     end
   end
 

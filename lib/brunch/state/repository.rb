@@ -14,7 +14,9 @@ module Brunch
       ENVIRONMENT_FIELDS = {
         "ref" => String, "configuration" => Hash, "snapshot" => String,
         "control" => String, "project" => String, "port" => Integer,
-        "ports" => Array, "pid" => Integer, "process_started" => String
+        "ports" => Array, "pid" => Integer, "process_started" => String,
+        "source_type" => String, "log_path" => String, "compose_file" => String,
+        "rendered_compose" => String
       }.freeze
       REQUIRED_ENVIRONMENT_FIELDS = %w[ref configuration snapshot project port status].freeze
       ENVIRONMENT_STATUSES = %w[starting running stopped].freeze
@@ -26,9 +28,9 @@ module Brunch
       def path = File.join(@root, "state.json")
 
       def read
-        return { "worktrees" => {} } unless File.file?(path)
+        return JSON.parse('{"worktrees":{}}', freeze: true) unless File.file?(path)
 
-        parse_state(File.read(path))
+        parse_state(File.read(path), immutable: true)
       end
 
       def current_worktree_entry(id, data = read)
@@ -43,8 +45,8 @@ module Brunch
         read.fetch("worktrees", {}).find { |_id, record| record["path"] == worktree_path }&.first
       end
 
-      def parse_state(contents)
-        data = JSON.parse(contents)
+      def parse_state(contents, immutable: false)
+        data = JSON.parse(contents, freeze: immutable)
         validate_state!(data)
         data
       rescue JSON::ParserError => error
@@ -59,7 +61,7 @@ module Brunch
           raise Brunch::Runtime::Errors::ConfigurationError, "Legacy branch state found in .git/brunch/state.json; stop old environments before upgrading."
         end
 
-        return if validator.valid_state?(data)
+        return if validator.valid_state?(data) && valid_control_paths?(data)
 
         raise Brunch::Runtime::Errors::ConfigurationError, "Invalid Brunch state: malformed worktree or branch data."
       end
@@ -93,7 +95,12 @@ module Brunch
           ENVIRONMENT_FIELDS.all? do |field, type|
             entry[field].is_a?(type) || (!REQUIRED_ENVIRONMENT_FIELDS.include?(field) && !entry.key?(field))
           end &&
-          ENVIRONMENT_STATUSES.include?(entry["status"])
+          ENVIRONMENT_STATUSES.include?(entry["status"]) &&
+          entry.fetch("source_type", "worktree") == "worktree"
+      end
+
+      def valid_control_paths?(data)
+        data.fetch("worktrees").each_value.all? { |record| WorktreeRecord.new(record).managed_controls_valid?(@root) }
       end
 
       def self.valid_deletion?(event)
@@ -146,7 +153,7 @@ module Brunch
       end
 
       def update_locked_state
-        data = read
+        data = File.file?(path) ? parse_state(File.read(path)) : { "worktrees" => {} }
         result = yield(data)
         write(data) unless result.equal?(NO_WRITE)
         result

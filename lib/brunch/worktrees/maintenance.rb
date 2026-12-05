@@ -6,7 +6,20 @@ module Brunch
     # This class owns the cohesive set of maintenance operations for a worktree.
     # :reek:TooManyMethods
     class Maintenance
-      CleanupSnapshot = Struct.new(:identities, :paths)
+      class CleanupSnapshot
+        attr_reader :identities, :paths
+
+        def initialize(identities:, paths:)
+          @identities = identities.transform_keys { |id| id.dup.freeze }.transform_values { |location| location.dup.freeze }.freeze
+          @paths = paths.map { |path| path.dup.freeze }.freeze
+          freeze
+        end
+
+        def ==(other) = other.instance_of?(self.class) && [identities, paths] == [other.identities, other.paths]
+        alias eql? ==
+
+        def hash = [self.class, identities, paths].hash
+      end
 
       def initialize(state_repository:, git_repository:, manager_factory:, activator:, reporter:)
         @state_repository = state_repository
@@ -79,7 +92,7 @@ module Brunch
         id = @state_repository.worktree_id_at(old_path)
         return @activator.activate(new_path) unless id
 
-        move_known(Brunch::Worktrees::Move.new(id, new_path))
+        move_known(Brunch::Worktrees::Move.new(id: id, path: new_path))
       end
 
       def move_known(move)
@@ -119,7 +132,7 @@ module Brunch
 
       def cleanup
         paths = @git_repository.worktree_paths
-        snapshot = CleanupSnapshot.new(current_identities(paths), paths)
+        snapshot = CleanupSnapshot.new(identities: current_identities(paths), paths: paths)
         @state_repository.read.fetch("worktrees", {}).each { |id, record| reconcile_worktree(id, record, snapshot) }
       end
 

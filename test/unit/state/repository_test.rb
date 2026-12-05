@@ -116,7 +116,8 @@ class StateRepositoryTest < Minitest::Test
         { "worktrees" => {}, "deleted_branches" => { "main" => { "oid" => "oid", "token" => 1 } } },
         *[{ "ref" => 1 }, { "configuration" => [] }, { "snapshot" => 1 }, { "control" => 1 },
           { "project" => 1 }, { "port" => "3000" }, { "ports" => {} }, { "pid" => "42" },
-          { "process_started" => 1 }, { "status" => "unknown" }].map do |entry|
+          { "process_started" => 1 }, { "source_type" => "other" }, { "log_path" => 1 },
+          { "compose_file" => 1 }, { "rendered_compose" => 1 }, { "status" => "unknown" }].map do |entry|
           { "worktrees" => { "id" => record.merge("environments" => { "main" => record.fetch("environments").fetch("main").merge(entry) }) } }
         end
       ]
@@ -132,6 +133,31 @@ class StateRepositoryTest < Minitest::Test
                 "deleted_branches" => { "main" => { "oid" => "oid", "git" => { "pid" => 1, "started" => "today" }, "token" => "token" } } }
       File.write(repository.path, JSON.generate(valid))
       assert_equal valid, repository.read
+    end
+  end
+
+  def test_worktree_control_cannot_point_outside_trusted_state_root
+    Dir.mktmpdir("brunch-state-test") do |root|
+      state_root = File.join(root, ".git", "brunch")
+      repository = Brunch::StateRepository.new(state_root)
+      control = File.join(state_root, "controls", "project")
+      FileUtils.mkdir_p(File.dirname(control))
+      outside = File.join(root, "user-data")
+      FileUtils.mkdir_p(outside)
+      File.symlink(outside, control)
+      entry = { "source_type" => "worktree", "ref" => "main", "configuration" => {},
+                "snapshot" => root, "control" => control, "project" => "project", "port" => 3000, "status" => "stopped" }
+      [outside, control, File.join(state_root, "controls", "..", "..", "user-data"), root].each do |target|
+        value = { "worktrees" => { "id" => { "path" => root, "environments" => { "main" => entry.merge("control" => target) } } } }
+        FileUtils.mkdir_p(state_root)
+        File.write(repository.path, JSON.generate(value))
+        assert_raises(Brunch::Errors::ConfigurationError) { repository.read }
+        assert_path_exists outside
+      end
+      FileUtils.rm_rf(control)
+      value = { "worktrees" => { "id" => { "path" => root, "environments" => { "main" => entry.except("source_type") } } } }
+      File.write(repository.path, JSON.generate(value))
+      assert_raises(Brunch::Errors::ConfigurationError) { repository.read }
     end
   end
 end

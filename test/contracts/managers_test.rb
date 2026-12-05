@@ -8,8 +8,10 @@ require_relative "../../lib/brunch"
 class ManagersContractTest < Minitest::Test
   def with_entry
     Dir.mktmpdir("brunch-manager-test") do |directory|
+      raise "Could not initialize test repository" unless system("git", "init", "-q", directory, out: File::NULL)
+
       snapshot = File.join(directory, "snapshot")
-      control = File.join(directory, "control")
+      control = File.join(directory, ".git", "brunch", "controls", "brunch-topic")
       FileUtils.mkdir_p([snapshot, control])
       entry = { "ref" => "topic", "port" => 31_234, "project" => "brunch-topic",
                 "snapshot" => snapshot, "control" => control, "compose_file" => "compose.yaml" }
@@ -43,7 +45,7 @@ class ManagersContractTest < Minitest::Test
       refute_path_exists entry.fetch("control")
       assert_path_exists entry.fetch("snapshot")
       assert manager.reset(entry)
-      refute_path_exists entry.fetch("snapshot")
+      assert_path_exists entry.fetch("snapshot")
     ensure
       server&.close unless server&.closed?
     end
@@ -229,7 +231,7 @@ class ManagersContractTest < Minitest::Test
     end
   end
 
-  def test_compose_reset_removes_snapshot_and_factory_builds_each_engine
+  def test_compose_reset_preserves_snapshot_and_factory_builds_each_engine
     with_entry do |entry|
       assert_instance_of Brunch::Managers::DockerCompose, Brunch::Managers.build("manager" => "docker_compose")
       assert_instance_of Brunch::Managers::PodmanCompose, Brunch::Managers.build("manager" => "podman_compose")
@@ -242,7 +244,7 @@ class ManagersContractTest < Minitest::Test
       end
       assert manager.reset(entry)
       assert_equal [entry, "down", "--remove-orphans"], calls.last
-      refute_path_exists entry.fetch("snapshot")
+      assert_path_exists entry.fetch("snapshot")
     end
   end
 
@@ -267,6 +269,81 @@ class ManagersContractTest < Minitest::Test
         refute manager.remove(worktree_entry)
         assert_path_exists entry.fetch("control")
       end
+    end
+  end
+
+  def test_worktree_cleanup_rejects_corrupt_control_paths
+    with_entry do |entry|
+      base = Brunch::Managers::Base.new({})
+      snapshot = entry.fetch("snapshot")
+      control = entry.fetch("control")
+      outside = File.join(File.dirname(snapshot), "user-data")
+      FileUtils.mkdir_p(outside)
+      File.write(File.join(outside, "keep"), "safe")
+      [snapshot, outside, File.join(control, "..", "..", "..", "..", "user-data")].each do |target|
+        assert_raises(Brunch::Errors::OperationError) do
+          base.remove_managed_files(entry.merge("source_type" => "worktree", "control" => target))
+        end
+        assert_path_exists File.join(outside, "keep")
+        assert_path_exists snapshot
+      end
+      FileUtils.rm_rf(control)
+      File.symlink(outside, control)
+      assert_raises(Brunch::Errors::OperationError) do
+        base.remove_managed_files(entry.merge("source_type" => "worktree"))
+      end
+      assert_path_exists File.join(outside, "keep")
+    end
+  end
+
+  def test_worktree_cleanup_rejects_a_fake_control_root
+    with_entry do |entry|
+      Dir.mktmpdir("fake-brunch-root") do |outside|
+        fake_control = File.join(outside, "brunch", "controls", entry.fetch("project"))
+        FileUtils.mkdir_p(fake_control)
+        File.write(File.join(fake_control, "keep"), "safe")
+
+        assert_raises(Brunch::Errors::OperationError) do
+          Brunch::Managers::Base.remove_managed_files(entry.merge("source_type" => "worktree", "control" => fake_control))
+        end
+        assert_path_exists File.join(fake_control, "keep")
+      end
+    end
+  end
+
+  def test_cleanup_never_removes_git_worktree_when_source_type_is_missing
+    with_entry do |entry|
+      snapshot = entry.fetch("snapshot")
+      File.write(File.join(snapshot, ".git"), "gitdir: elsewhere")
+      Brunch::Managers::Base.remove_managed_files(entry.except("source_type", "control"))
+      assert_path_exists snapshot
+      assert_path_exists File.join(snapshot, ".git")
+      File.delete(File.join(snapshot, ".git"))
+      File.symlink("missing-git-dir", File.join(snapshot, ".git"))
+      Brunch::Managers::Base.remove_managed_files(entry.except("source_type", "control"))
+      assert_path_exists snapshot
+    end
+  end
+
+  def test_cleanup_preserves_plain_snapshot_when_source_type_is_missing
+    with_entry do |entry|
+      snapshot = entry.fetch("snapshot")
+      File.write(File.join(snapshot, "keep"), "safe")
+
+      Brunch::Managers::Base.remove_managed_files(entry.except("source_type", "control"))
+
+      assert_path_exists File.join(snapshot, "keep")
+    end
+  end
+
+  def test_cleanup_rejects_worktree_marker_inside_managed_control
+    with_entry do |entry|
+      File.write(File.join(entry.fetch("control"), ".git"), "gitdir: elsewhere")
+
+      assert_raises(Brunch::Errors::OperationError) do
+        Brunch::Managers::Base.remove_managed_files(entry.merge("source_type" => "worktree"))
+      end
+      assert_path_exists entry.fetch("control")
     end
   end
 
@@ -313,11 +390,11 @@ class ManagersContractTest < Minitest::Test
 
         compose_succeeds = true
         assert manager.reset(entry)
-        refute_path_exists entry.fetch("snapshot")
+        assert_path_exists entry.fetch("snapshot")
         assert_equal ["down", "--remove-orphans"], calls.last
         FileUtils.mkdir_p(entry.fetch("snapshot"))
         assert manager.remove(entry)
-        refute_path_exists entry.fetch("snapshot")
+        assert_path_exists entry.fetch("snapshot")
         assert_equal ["down", "--volumes", "--remove-orphans"], calls.last
         FileUtils.mkdir_p(entry.fetch("snapshot"))
       end
@@ -361,7 +438,7 @@ class ManagersContractTest < Minitest::Test
       commands = { "stop" => "printf 'stop\\n' >> events", "remove" => "printf 'remove\\n' >> events" }
       manager = Brunch::Managers::Command.new("commands" => commands)
       assert manager.remove(entry)
-      refute_path_exists entry.fetch("snapshot")
+      assert_path_exists entry.fetch("snapshot")
     end
   end
 
@@ -455,7 +532,7 @@ class ManagersContractTest < Minitest::Test
           assert_equal "unknown", manager.status(entry.merge("pid" => 123))
           process[:started] = "replacement"
           assert_equal "stopped", manager.status(tracked)
-          assert_equal [[0, 123]], signals
+          assert_equal [[0, -123], [0, 123]], signals
         end
       end
     end
@@ -469,18 +546,61 @@ class ManagersContractTest < Minitest::Test
       Process.stub(:spawn, ->(*_arguments, **_options) { 123 }) do
         Process.stub(:detach, proc {}) do
           Brunch::ProcessInspector.stub(:process_info, ->(_pid) { process }) do
-            assert manager.start(entry)
+            refute manager.start(entry)
             refute entry.key?("process_started")
             process = { started: "now", group: 456, state: "S" }
-            assert manager.start(entry)
+            refute manager.start(entry)
             refute entry.key?("process_started")
             process[:group] = 123
             process[:state] = "Z"
-            assert manager.start(entry)
+            refute manager.start(entry)
             refute entry.key?("process_started")
           end
         end
       end
+    end
+  end
+
+  def test_launcher_closes_start_gate_on_errors_and_can_start_without_checkpoint
+    with_entry do |entry|
+      launcher = Brunch::LocalProcessLauncher.new(entry, { "command" => "printf x > started" }, {})
+      assert launcher.start
+      Timeout.timeout(2) { sleep 0.01 until File.exist?(File.join(entry.fetch("snapshot"), "started")) }
+
+      missing = Brunch::LocalProcessLauncher.new({}, { "command" => "true" }, {})
+      assert_raises(KeyError) { missing.start }
+
+      writer = nil
+      launcher.define_singleton_method(:launch) do
+        reader, writer = IO.pipe
+        reader.close
+        @gate_writer = writer
+        123
+      end
+      launcher.define_singleton_method(:record_identity) { |_pid| true }
+      Process.stub(:detach, proc {}) { refute launcher.start }
+      assert writer.closed?
+    end
+  end
+
+  def test_launcher_closes_child_read_descriptor_if_spawn_closes_it
+    with_entry do |entry|
+      launcher = Brunch::LocalProcessLauncher.new(entry, { "command" => "true" }, {})
+      Process.stub(:spawn, lambda { |*_args, **options|
+        options.fetch(3).close
+        123
+      }) do
+        assert_equal 123, launcher.launch
+      end
+      launcher.instance_variable_get(:@gate_writer).close
+    end
+  end
+
+  def test_process_inspector_handles_unavailable_ps_for_group_scan
+    failure = Struct.new(:success?).new(false)
+    Open3.stub(:capture2, ["", failure]) { refute Brunch::ProcessInspector.live_group?(123) }
+    Open3.stub(:capture2, ->(*_args, **_options) { raise Errno::ENOENT }) do
+      refute Brunch::ProcessInspector.live_group?(123)
     end
   end
 
@@ -504,6 +624,9 @@ class ManagersContractTest < Minitest::Test
           refute manager.stop(tracked)
         end
         refute manager.healthy?(tracked)
+        Brunch::LocalProcessState.stub(:live_group?, true) do
+          refute manager.stop(entry.merge("pid" => 123))
+        end
       end
 
       process = { started: "replacement", group: 123, state: "S" }
@@ -536,18 +659,41 @@ class ManagersContractTest < Minitest::Test
         }) do
           assert manager.stop(tracked)
         end
-        assert_equal [["TERM", -123], [0, -123], [0, -123], [0, -123]], signals
+        assert_equal [["TERM", -123], [0, -123]], signals
 
-        Process.stub(:kill, ->(_signal, _pid) { 1 }) do
-          refute manager.stop(tracked)
-        end
-        Process.stub(:kill, ->(_signal, _pid) { raise Errno::EPERM }) do
-          refute manager.stop(tracked)
-          assert Brunch::LocalProcessState.group_running?(123)
+        Brunch::ProcessInspector.stub(:live_group?, true) do
+          Process.stub(:kill, ->(_signal, _pid) { 1 }) do
+            refute manager.stop(tracked)
+          end
+          Process.stub(:kill, ->(_signal, _pid) { raise Errno::EPERM }) do
+            refute manager.stop(tracked)
+            assert Brunch::LocalProcessState.group_running?(123)
+          end
         end
         Process.stub(:kill, ->(_signal, _pid) { raise Errno::ESRCH }) do
           assert manager.stop(tracked)
         end
+      end
+    end
+  end
+
+  def test_local_process_tracks_live_child_after_group_leader_exits
+    with_entry do |entry|
+      pid = Process.spawn("sh", "-c", "sleep 30 & sleep 0.2", pgroup: true, out: File::NULL, err: File::NULL)
+      info = Brunch::ProcessInspector.process_info(pid)
+      assert info
+      Process.wait(pid)
+      tracked = entry.merge("pid" => pid, "process_started" => info.fetch(:started))
+      manager = Brunch::Managers::LocalProcess.new("command" => "true")
+      assert_equal "running", manager.status(tracked)
+      assert manager.healthy?(tracked)
+      assert manager.stop(tracked)
+      assert_equal "stopped", manager.status(tracked)
+    ensure
+      begin
+        Process.kill("KILL", -pid) if pid
+      rescue Errno::ESRCH
+        nil
       end
     end
   end

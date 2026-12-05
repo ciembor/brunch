@@ -4,15 +4,6 @@ module Brunch
   class CLI
     # Reports runtime and recorded-state diagnostics without printing them.
     class Doctor
-      PortDiagnostics = Struct.new(:ports) do
-        def checks
-          {
-            "Unique ports" => ports.uniq.size == ports.size,
-            "Port range" => ports.all? { |port| Brunch::Runtime::Configuration::PORT_RANGE.cover?(port) }
-          }
-        end
-      end
-
       # Diagnostics need six independent inputs, kept explicit for testability.
       # :reek:LongParameterList
       def initialize(repo_root:, git_repository:, state_repository:, configuration:, manager_factory:, port_allocator:)
@@ -50,10 +41,14 @@ module Brunch
         end
       end
 
+      # :reek:FeatureEnvy
       def state_checks(data)
         ports = @port_allocator.assigned_ports(data)
         paths = @git_repository.worktree_paths
-        PortDiagnostics.new(ports).checks.merge(
+        {
+          "Unique ports" => ports.uniq.size == ports.size,
+          "Port range" => ports.all? { |port| Brunch::Runtime::Configuration::PORT_RANGE.cover?(port) }
+        }.merge(
           {
             "Git worktree paths" => data.fetch("worktrees", {}).values.all? do |record|
               paths.include?(record.fetch("path"))

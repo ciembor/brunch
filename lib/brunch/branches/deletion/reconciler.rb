@@ -38,7 +38,7 @@ module Brunch
 
             settlement.wait_for(queued.identity)
           end
-          @state_repository.with_branch_lock(ref) { settle_locked(SettlementRequest.new(ref, expected_token)) }
+          @state_repository.with_branch_lock(ref) { settle_locked(SettlementRequest.new(ref: ref, token: expected_token)) }
         end
 
         private
@@ -47,17 +47,17 @@ module Brunch
 
         def deletion_event(ref, oid)
           git = settlement.git_ancestor if ENV["BRUNCH_BRANCH_DELETION_HOOK"] == "1"
-          Event.new(ref, oid, git, git && settlement.token)
+          Event.new(ref: ref, oid: oid, git: git, token: git && settlement.token)
         end
 
         def queue_deletion(event)
           @state_repository.with_state_lock { |data| event.queue_in(data) }
         end
 
-        def pending_deletion(ref) = Record.new(ref, state.fetch("deleted_branches", {})[ref])
+        def pending_deletion(ref) = Record.new(ref: ref, value: state.fetch("deleted_branches", {})[ref])
 
         def settle_locked(request)
-          request.deletion = pending_deletion(request.ref)
+          request = request.with_deletion(pending_deletion(request.ref))
           return unless request.valid?
           return if request.deletion.running?(settlement)
 

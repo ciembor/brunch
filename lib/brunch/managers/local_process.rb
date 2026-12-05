@@ -11,9 +11,9 @@ module Brunch
       end
 
       def start(entry)
-        Brunch::Managers::LocalProcess::Launcher.new(entry, configuration, environment(entry)).start
-        yield entry if block_given?
-        true
+        Brunch::Managers::LocalProcess::Launcher.new(entry, configuration, environment(entry)).start do |started|
+          yield started if block_given?
+        end
       end
 
       def stop(entry)

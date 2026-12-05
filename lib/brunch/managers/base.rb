@@ -80,9 +80,32 @@ module Brunch
         self.class.remove_managed_files(entry)
       end
 
+      # :reek:TooManyStatements
       def self.remove_managed_files(entry)
-        target = entry["source_type"] == "worktree" ? entry["control"] : entry.fetch("snapshot")
+        worktree = entry["source_type"] == "worktree"
+        target = entry["control"] if worktree
+        validate_managed_control!(entry, target) if worktree && target
+        raise Brunch::Runtime::Errors::OperationError, "Refusing to remove a Git worktree: #{target.inspect}." if git_worktree_path?(target)
+
         FileUtils.rm_rf(target) if target
+      end
+
+      def self.git_worktree_path?(target)
+        return false unless target
+
+        marker = File.join(target, ".git")
+        File.exist?(marker) || File.symlink?(marker)
+      end
+
+      def self.validate_managed_control!(entry, target)
+        snapshot = entry.fetch("snapshot")
+        root = Brunch::Git::Repository.state_root_for_worktree(snapshot)
+        unless File.basename(target) == entry.fetch("project") &&
+               File.expand_path(snapshot) != target
+          raise Brunch::Runtime::Errors::OperationError, "Unsafe Brunch control path: #{target.inspect}."
+        end
+
+        Brunch::Git::Repository.validate_control_path!(target, root)
       end
     end
   end

@@ -15,6 +15,16 @@ module Brunch
         @data = data
       end
 
+      def managed_control_valid?(root)
+        control = @data["control"]
+        source_type = @data["source_type"]
+        return false if control && source_type != "worktree"
+        return true unless source_type == "worktree"
+
+        Brunch::Git::Repository.valid_control_path?(control, root) &&
+          @data["snapshot"] != control && File.basename(control) == @data["project"]
+      end
+
       def mark_running!(updated = nil)
         transition_to!("running")
         @data.update(updated) if updated

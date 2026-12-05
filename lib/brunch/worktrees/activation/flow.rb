@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "json"
+
 module Brunch
   module Worktrees
     module Activation
@@ -18,7 +20,7 @@ module Brunch
 
         def replace(activation)
           reset_existing(activation)
-          activation.entry = prepare_entry(activation)
+          activation.prepared!(prepare_entry(activation))
           start_entry(activation)
         end
 
@@ -55,17 +57,25 @@ module Brunch
 
         private
 
+        # :reek:FeatureEnvy
+        # :reek:TooManyStatements
         def resume_manager(activation)
-          existing, id, ref = activation.to_h.fetch_values(:existing, :id, :ref)
+          existing = activation.existing
           manager = @manager_factory.build(existing.fetch("configuration"))
-          manager.resume(existing) { |started| @store.checkpoint(id, ref, started) }
+          id = activation.id
+          ref = activation.ref
+          entry = JSON.parse(JSON.generate(existing))
+          resumed = manager.resume(entry) { |started| @store.checkpoint(id, ref, started) }
+          activation.prepared!(entry) if resumed
+          resumed
         end
 
+        # :reek:FeatureEnvy
         def completed_resume(activation)
-          existing, ref, path = activation.to_h.fetch_values(:existing, :ref, :path)
-          activation.entry = existing
+          existing = activation.existing
+          activation.prepared!(existing) unless activation.entry
           @store.record_running(activation)
-          @reporter.notice("Resumed #{ref} in #{path} at http://127.0.0.1:#{existing.fetch('port')}")
+          @reporter.notice("Resumed #{activation.ref} in #{activation.path} at http://127.0.0.1:#{existing.fetch('port')}")
           true
         end
 
@@ -77,29 +87,28 @@ module Brunch
           raise Brunch::Runtime::Errors::OperationError, "Could not reset environment for #{activation.path}." unless manager.reset(existing)
         end
 
+        # :reek:TooManyStatements
         def prepare_entry(activation)
           entry = build_entry(activation)
-          prepare_manager(activation, entry)
-        end
+          auto_ports = activation.config.fetch("ports") == "auto"
+          manager = activation.manager
+          path = activation.path
+          unless manager.prepare_environment(entry, auto_ports: auto_ports)
+            raise Brunch::Runtime::Errors::OperationError, "Could not prepare environment for #{path}."
+          end
 
-        def prepare_manager(activation, entry)
-          config, manager, path = activation.to_h.fetch_values(:config, :manager, :path)
-          auto_ports = config.fetch("ports") == "auto"
-          prepare_environment!(activation, entry)
           auto_ports ? @renderer.render(path, entry, manager) : entry
         end
 
-        def prepare_environment!(activation, entry)
-          config, manager, path = activation.to_h.fetch_values(:config, :manager, :path)
-          auto_ports = config.fetch("ports") == "auto"
-          return if manager.prepare_environment(entry, auto_ports: auto_ports)
-
-          raise Brunch::Runtime::Errors::OperationError, "Could not prepare environment for #{path}."
-        end
-
+        # :reek:FeatureEnvy
+        # :reek:TooManyStatements
         def build_entry(activation)
-          path, ref, head, port, config = activation.to_h.fetch_values(:path, :ref, :head, :port, :config)
           project = activation.project
+          path = activation.path
+          ref = activation.ref
+          head = activation.head
+          port = activation.port
+          config = activation.config
           control = control_for(activation, project)
           @git_repository.archive_ref(head, control)
           { "source_type" => "worktree", "snapshot" => path, "control" => control,
@@ -118,8 +127,14 @@ module Brunch
           @reporter.notice("Started #{activation.ref} in #{activation.path} at http://127.0.0.1:#{activation.entry.fetch('port')}")
         end
 
+        # :reek:FeatureEnvy
+        # :reek:TooManyStatements
         def start_manager(activation)
-          id, ref, path, manager, entry = activation.to_h.fetch_values(:id, :ref, :path, :manager, :entry)
+          path = activation.path
+          manager = activation.manager
+          entry = activation.entry
+          id = activation.id
+          ref = activation.ref
           raise Brunch::Runtime::Errors::OperationError, "Could not create environment for #{path}." unless manager.create(entry)
           return if manager.start(entry) { |started| @store.checkpoint(id, ref, started) }
 

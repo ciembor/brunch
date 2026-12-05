@@ -24,27 +24,31 @@ module Brunch
 
         def reserve_with_port(port)
           previous = previous_for
-          @record["port"] ||= port
-          @record["path"] = @activation.path
-          [previous, @record.fetch("port")]
+          worktree.reserve_port!(port)
+          worktree.record_path!(@activation.path)
+          [previous, worktree.port]
         end
 
         def previous_for
           current = @record["current"]
-          @record.fetch("environments")[current] if current && current != @activation.ref
+          worktree.current_entry if current && current != @activation.ref
         end
 
         def port_for(port_allocator)
-          id, manager, config = @activation.to_h.fetch_values(:id, :manager, :config)
-          search = Brunch::Ports::Search.new(id: id, data: @data, manager: manager, base: config.fetch("preferred_port"))
-          @record["port"] ||= port_allocator.worktree_port_for(search)
+          record = worktree
+          saved = record.port
+          return saved if saved
+
+          search = Brunch::Ports::Search.new(id: @activation.id, data: @data, manager: @activation.manager,
+                                             base: @activation.config.fetch("preferred_port"))
+          record.reserve_port!(port_allocator.worktree_port_for(search))
         end
 
         def mark_starting
-          ref = @activation.ref
-          @record.fetch("environments")[ref] = @activation.entry
-          @record["current"] = ref
+          worktree.mark_starting!(@activation.ref, @activation.entry)
         end
+
+        def worktree = Brunch::State::WorktreeRecord.new(@record)
       end
     end
   end

@@ -175,12 +175,12 @@ class WorktreeMaintenanceTest < WorktreeContractSupport
       manager = ManagerDouble.new
       Brunch::Managers.stub(:build, manager) do
         cli.send(:environment_lifecycle).activate(root)
-        data = cli.send(:state)
         stale = File.join(root, "removed-worktree")
-        record = data.fetch("worktrees").delete(cli.send(:git_repository).worktree_identity(root))
-        record["path"] = stale
-        data.fetch("worktrees")["stale-id"] = record
-        cli.send(:state_repository).write(data)
+        cli.send(:state_repository).with_state_lock do |data|
+          record = data.fetch("worktrees").delete(cli.send(:git_repository).worktree_identity(root))
+          record["path"] = stale
+          data.fetch("worktrees")["stale-id"] = record
+        end
         out, = capture_io { cli.send(:environment_lifecycle).cleanup }
         assert_includes out, "Removed Brunch environments"
         assert_empty cli.send(:state).fetch("worktrees")

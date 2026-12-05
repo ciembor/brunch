@@ -36,8 +36,11 @@ class ManagerIntegrationTest < Minitest::Test
       skip "Set BRUNCH_INTEGRATION_MANAGER to run integration tests."
     end
     Dir.mktmpdir do |directory|
+      assert system("git", "init", "-q", directory)
+      directory = File.realpath(directory)
       source = File.join(directory, "worktree")
-      control = File.join(directory, "control")
+      project = "brunch-worktree-#{Process.pid}"
+      control = File.join(directory, ".git", "brunch", "controls", project)
       FileUtils.mkdir_p([source, control])
       compose = <<~YAML
         services:
@@ -51,15 +54,15 @@ class ManagerIntegrationTest < Minitest::Test
       manager = Brunch::Managers.build("manager" => manager_name)
       skip "#{manager_name} is unavailable" unless manager.available?
       entry = { "source_type" => "worktree", "ref" => "integration", "port" => 45_001,
-                "project" => "brunch-worktree-#{Process.pid}", "snapshot" => source,
+                "project" => project, "snapshot" => source,
                 "control" => control, "compose_file" => "compose.yaml" }
 
       assert manager.start(entry)
       FileUtils.rm_rf(source)
-      assert manager.remove(entry)
+      Dir.chdir(directory) { assert manager.remove(entry) }
       refute_path_exists control
     ensure
-      manager&.remove(entry) if entry && File.exist?(control)
+      Dir.chdir(directory) { manager.remove(entry) } if manager && entry && File.exist?(control)
     end
   end
 end

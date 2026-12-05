@@ -6,7 +6,6 @@ module Brunch
       # Verifies a recorded process before signalling its process group.
       class State
         STOP_WAIT_ATTEMPTS = 100
-        Identity = Struct.new(:pid, :process)
 
         def initialize(entry, sleeper)
           @entry = entry
@@ -26,36 +25,36 @@ module Brunch
 
         def stop_inspected(pid)
           process = Brunch::Runtime::ProcessInspector.process_info(pid)
-          return self.class.process_absent?(pid) unless process
+          return stop_orphaned_group(pid) unless process
 
-          stop_present_process(Identity.new(pid, process))
+          stop_verified(pid, process)
         end
 
-        def stop_present_process(identity)
-          process = identity.process
-          return true if process.fetch(:state).start_with?("Z")
-
-          stop_verified(identity)
-        end
-
-        def stop_verified(identity)
-          pid = identity.pid
+        def stop_orphaned_group(pid)
+          inspector = self.class
+          return inspector.process_absent?(pid) unless inspector.live_group?(pid)
           return false unless @entry["process_started"].is_a?(String)
-          return !self.class.group_running?(pid) unless same_identity?(identity)
 
           Process.kill("TERM", -pid)
           wait_for_group(pid)
         end
 
-        def same_identity?(identity)
-          pid, process = identity.to_h.fetch_values(:pid, :process)
+        def stop_verified(pid, process)
+          return false unless @entry["process_started"].is_a?(String)
+          return !self.class.group_running?(pid) unless same_identity?(pid, process)
+
+          Process.kill("TERM", -pid)
+          wait_for_group(pid)
+        end
+
+        def same_identity?(pid, process)
           started, group = process.values_at(:started, :group)
           started == @entry.fetch("process_started") && group == pid
         end
 
         def wait_for_group(pid)
           STOP_WAIT_ATTEMPTS.times do
-            return true unless self.class.group_running?(pid)
+            return true unless self.class.live_group?(pid)
 
             @sleeper.call(0.02)
           end
@@ -71,7 +70,8 @@ module Brunch
 
         def unknown?
           pid = @entry["pid"]
-          pid && !@entry["process_started"] && !self.class.process_absent?(pid)
+          inspector = self.class
+          pid && !@entry["process_started"] && (inspector.live_group?(pid) || !inspector.process_absent?(pid))
         end
 
         def running?
@@ -79,7 +79,9 @@ module Brunch
           return false unless pid && @entry["process_started"].is_a?(String)
 
           process = Brunch::Runtime::ProcessInspector.process_info(pid)
-          process && same_identity?(Identity.new(pid, process)) && !process.fetch(:state).start_with?("Z")
+          return false if process && !same_identity?(pid, process)
+
+          self.class.live_group?(pid)
         end
 
         def self.process_absent?(pid)
@@ -98,6 +100,10 @@ module Brunch
           false
         rescue Errno::EPERM
           true
+        end
+
+        def self.live_group?(pid)
+          group_running?(pid) && Brunch::Runtime::ProcessInspector.live_group?(pid)
         end
       end
     end

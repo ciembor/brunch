@@ -20,7 +20,7 @@ module Brunch
       def renamed?(new_ref)
         output, success = Brunch::Git::Repository.capture_git(["reflog", "show", "--format=%H %gs", new_ref])
         @missing_reflog ||= !success
-        success && Brunch::Git::Repository.reflog_renamed?(output, Repository::BranchRename.new(@old_ref, @old_oid, new_ref))
+        success && Brunch::Git::Repository.reflog_renamed?(output, Repository::BranchRename.new(old_ref: @old_ref, old_oid: @old_oid, new_ref: new_ref))
       end
     end
   end

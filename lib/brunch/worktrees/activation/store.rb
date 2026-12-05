@@ -13,7 +13,7 @@ module Brunch
         # :reek:FeatureEnvy
         def state(activation)
           record = @state_repository.read.fetch("worktrees", {})[activation.id]
-          [record&.fetch("environments", {})&.[](activation.ref), record&.[]("current")]
+          [record && Brunch::State::WorktreeRecord.new(record).entry(activation.ref), record&.[]("current")]
         end
 
         def reserve(activation)
@@ -23,10 +23,15 @@ module Brunch
           end
         end
 
+        # :reek:TooManyStatements
         def reserve_snapshot(activation)
           snapshot = @state_repository.read
-          saved_port = snapshot.fetch("worktrees", {})[activation.id]&.[]("port")
-          port = Record.reserve_from(snapshot, activation).port_for(@port_allocator)
+          id = activation.id
+          saved_port = snapshot.fetch("worktrees", {})[id]&.[]("port")
+          port = saved_port || @port_allocator.worktree_port_for(
+            Brunch::Ports::Search.new(id: id, data: snapshot, manager: activation.manager,
+                                      base: activation.config.fetch("preferred_port"))
+          )
           with_state_lock { |data| commit_reservation(data, activation, port, saved_port) }
         end
 
@@ -45,7 +50,7 @@ module Brunch
         end
 
         def checkpoint(id, ref, entry)
-          with_state_lock { |data| data.fetch("worktrees").fetch(id).fetch("environments")[ref] = entry }
+          with_state_lock { |data| Brunch::State::WorktreeRecord.new(data.fetch("worktrees").fetch(id)).replace_environment!(ref, entry) }
         end
 
         def record_starting(activation)
@@ -54,20 +59,27 @@ module Brunch
           end
         end
 
+        # :reek:FeatureEnvy
         def record_running(activation)
-          id, ref, entry = activation.to_h.fetch_values(:id, :ref, :entry)
+          id = activation.id
+          ref = activation.ref
+          entry = activation.entry
           with_state_lock do |data|
             Brunch::State::WorktreeRecord.new(data.fetch("worktrees").fetch(id)).environment(ref).mark_running!(entry)
           end
         end
 
+        # :reek:FeatureEnvy
         def record_current(activation)
-          id, ref = activation.to_h.fetch_values(:id, :ref)
+          id = activation.id
+          ref = activation.ref
           with_state_lock { |data| Brunch::State::WorktreeRecord.new(data.fetch("worktrees").fetch(id)).mark_current!(ref) }
         end
 
+        # :reek:FeatureEnvy
         def record_previous_stopped(activation)
-          previous, id = activation.to_h.fetch_values(:previous, :id)
+          id = activation.id
+          previous = activation.previous
           with_state_lock do |data|
             Brunch::State::WorktreeRecord.new(data.fetch("worktrees").fetch(id)).environment(previous.fetch("ref")).mark_stopped!
           end

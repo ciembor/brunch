@@ -44,6 +44,35 @@ class WorktreeConcurrencyTest < Minitest::Test
         end
       end
       Brunch::Managers::LocalProcess.prepend(hook)
+    elsif stage == "spawned"
+      hook = Module.new do
+        define_method(:spawn) do |*arguments, **options|
+          pid = super(*arguments, **options)
+          File.write(File.join(root, "spawned.pid"), pid)
+          barrier.call
+          pid
+        end
+      end
+      Process.singleton_class.prepend(hook)
+    elsif stage == "pid_saved"
+      hook = Module.new do
+        define_method(:record_identity) do |pid|
+          result = super(pid)
+          File.write(File.join(root, "spawned.pid"), pid)
+          barrier.call
+          result
+        end
+      end
+      Brunch::Managers::LocalProcess::Launcher.prepend(hook)
+    elsif stage == "checkpoint"
+      hook = Module.new do
+        define_method(:checkpoint) do |id, ref, entry|
+          result = super(id, ref, entry)
+          barrier.call
+          result
+        end
+      end
+      Brunch::WorktreeActivationStore.prepend(hook)
     elsif stage == "remove"
       hook = Module.new do
         define_method(:remove) do |entry|
@@ -185,6 +214,34 @@ class WorktreeConcurrencyTest < Minitest::Test
           record = state(root).fetch("worktrees", {}).values.first
           entry = record.fetch("environments", {}).values.first if record
           Brunch::Managers::LocalProcess.new(entry.fetch("configuration")).stop(entry) if entry
+        end
+      end
+    end
+  end
+
+  def test_sigkill_before_process_release_never_runs_uncheckpointed_command
+    %w[spawned pid_saved checkpoint].each do |stage|
+      with_repo(manager: "local_process", command: "printf x >> starts; exec sleep 30") do |root|
+        child = spawn_child(root, "activate", stage)
+        begin
+          wait_for_barrier(child)
+          refute_path_exists File.join(root, "starts")
+          pid = if stage == "spawned"
+                  File.read(File.join(root, "spawned.pid")).to_i
+                else
+                  current_entry(root)["pid"] || File.read(File.join(root, "spawned.pid")).to_i
+                end
+          Process.kill("KILL", child.fetch(:pid))
+          assert_child_killed(child)
+          Timeout.timeout(3) { sleep 0.02 while Brunch::ProcessInspector.live_group?(pid) }
+          refute_path_exists File.join(root, "starts")
+          assert_equal 0, run_brunch(root, "activate")
+          Timeout.timeout(3) { sleep 0.02 until File.exist?(File.join(root, "starts")) }
+          assert_equal "x", File.read(File.join(root, "starts"))
+        ensure
+          finish_child(child)
+          entry = current_entry(root)
+          Brunch::Managers::LocalProcess.new(entry.fetch("configuration")).stop(entry)
         end
       end
     end

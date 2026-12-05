@@ -31,7 +31,7 @@ class BranchEnvironmentStoreTest < Minitest::Test
       assert_equal "renamed", records.fetch("first").fetch("current")
       assert_equal ["renamed"], records.fetch("first").fetch("environments").keys
       assert_equal "feature", records.fetch("second").fetch("current")
-      request = Brunch::Branches::EnvironmentStore::Rename.new("absent", "renamed", false)
+      request = Brunch::Branches::EnvironmentStore::Rename.new(old_ref: "absent", new_ref: "renamed", replace_existing: false)
       assert_nil request.update(records.fetch("second"))
     end
   end

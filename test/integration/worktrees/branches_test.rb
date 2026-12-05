@@ -285,9 +285,7 @@ class WorktreeBranchesTest < WorktreeContractSupport
           cli.send(:environment_lifecycle).activate(root)
           repository = cli.send(:state_repository)
           cli.send(:branch_reconciler).send(:environment_store).define_singleton_method(:with_worktree_lock) do |_id, &operation|
-            data = repository.read
-            data.fetch("worktrees").clear
-            repository.write(data)
+            repository.with_state_lock { |data| data.fetch("worktrees").clear }
             operation.call
           end
           cli.send(:branch_environment_store).send(method == :rename_branch_environments ? :rename : :remove, *arguments)
@@ -307,10 +305,10 @@ class WorktreeBranchesTest < WorktreeContractSupport
         assert_equal "renamed", record.fetch("current")
         assert_equal "renamed", record.fetch("environments").fetch("renamed").fetch("ref")
 
-        data = cli.send(:state)
-        record = data.fetch("worktrees").values.first
-        record.fetch("environments")["main"] = record.fetch("environments").fetch("renamed").dup
-        cli.send(:state_repository).write(data)
+        cli.send(:state_repository).with_state_lock do |data|
+          record = data.fetch("worktrees").values.first
+          record.fetch("environments")["main"] = record.fetch("environments").fetch("renamed").dup
+        end
         cli.send(:branch_environment_store).rename("renamed", "main")
         record = cli.send(:state).fetch("worktrees").values.first
         assert record.fetch("environments").key?("renamed")
@@ -337,10 +335,10 @@ class WorktreeBranchesTest < WorktreeContractSupport
       Brunch::Managers.stub(:build, manager) do
         cli.send(:environment_lifecycle).activate(root)
         cli.send(:branch_environment_store).rename("main", "source")
-        data = cli.send(:state)
-        record = data.fetch("worktrees").values.first
-        record.fetch("environments")["target"] = record.fetch("environments").fetch("source").merge("ref" => "target")
-        cli.send(:state_repository).write(data)
+        cli.send(:state_repository).with_state_lock do |data|
+          record = data.fetch("worktrees").values.first
+          record.fetch("environments")["target"] = record.fetch("environments").fetch("source").merge("ref" => "target")
+        end
 
         cli.send(:branch_environment_store).rename("source", "target", replace_existing: true)
 

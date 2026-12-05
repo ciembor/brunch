@@ -4,7 +4,23 @@ module Brunch
   module Branches
     # Updates recorded environments after a branch is renamed or deleted.
     class EnvironmentStore
-      Rename = Struct.new(:old_ref, :new_ref, :replace_existing) do
+      class Rename
+        attr_reader :old_ref, :new_ref, :replace_existing
+
+        def initialize(old_ref:, new_ref:, replace_existing:)
+          @old_ref = old_ref.dup.freeze
+          @new_ref = new_ref.dup.freeze
+          @replace_existing = replace_existing
+          freeze
+        end
+
+        def ==(other)
+          other.instance_of?(self.class) && [old_ref, new_ref, replace_existing] == [other.old_ref, other.new_ref, other.replace_existing]
+        end
+        alias eql? ==
+
+        def hash = [self.class, old_ref, new_ref, replace_existing].hash
+
         def prepare(store)
           store.remove(new_ref) if replace_existing
         end
@@ -12,8 +28,7 @@ module Brunch
         def update(record)
           return unless applicable?(record)
 
-          rename_entry(record.fetch("environments"))
-          record["current"] = new_ref if record["current"] == old_ref
+          Brunch::State::WorktreeRecord.new(record).rename_environment!(old_ref, new_ref)
         end
 
         def applicable?(record)
@@ -22,15 +37,22 @@ module Brunch
           environments = record.fetch("environments", {})
           environments.key?(old_ref) && !environments.key?(new_ref)
         end
-
-        def rename_entry(environments)
-          entry = environments.delete(old_ref)
-          entry["ref"] = new_ref
-          environments[new_ref] = entry
-        end
       end
 
-      Branch = Struct.new(:id, :ref)
+      class Branch
+        attr_reader :id, :ref
+
+        def initialize(id:, ref:)
+          @id = id.dup.freeze
+          @ref = ref.dup.freeze
+          freeze
+        end
+
+        def ==(other) = other.instance_of?(self.class) && [id, ref] == [other.id, other.ref]
+        alias eql? ==
+
+        def hash = [self.class, id, ref].hash
+      end
 
       def initialize(state_repository, manager_factory, reporter)
         @state_repository = state_repository
@@ -48,13 +70,13 @@ module Brunch
         snapshot = @state_repository.read
         return unless self.class.any?(snapshot, old_ref)
 
-        request = Rename.new(old_ref, new_ref, replace_existing)
+        request = Rename.new(old_ref: old_ref, new_ref: new_ref, replace_existing: replace_existing)
         request.prepare(self)
         snapshot.fetch("worktrees", {}).each_key { |id| rename_worktree(id, request) }
       end
 
       def remove(ref)
-        @state_repository.read.fetch("worktrees", {}).each_key { |id| remove_worktree_branch(Branch.new(id, ref)) }
+        @state_repository.read.fetch("worktrees", {}).each_key { |id| remove_worktree_branch(Branch.new(id: id, ref: ref)) }
       end
 
       def self.remove_record_entry(record, ref)
@@ -76,7 +98,7 @@ module Brunch
       end
 
       def remove_locked(branch)
-        ref = branch.to_h.fetch(:ref)
+        ref = branch.ref
         entry = branch_entry(branch)
         return unless entry
 
@@ -96,14 +118,17 @@ module Brunch
         @reporter.notice("Removed Brunch environment for deleted branch #{branch.ref}.")
       end
 
+      # :reek:FeatureEnvy
       def branch_entry(branch)
-        id, ref = branch.to_h.fetch_values(:id, :ref)
+        id = branch.id
+        ref = branch.ref
         record = @state_repository.read.fetch("worktrees", {})[id]
         record && record.fetch("environments", {})[ref]
       end
 
       def remove_record_branch(data, branch)
-        id, ref = branch.to_h.fetch_values(:id, :ref)
+        id = branch.id
+        ref = branch.ref
         worktrees = data.fetch("worktrees")
         record = worktrees.fetch(id)
         worktrees.delete(id) if self.class.remove_record_entry(record, ref)

@@ -1,10 +1,24 @@
 # frozen_string_literal: true
 
+require "json"
+
 module Brunch
   class CLI
     # Renders one worktree and its recorded branches for terminal output.
     class WorktreeListPresenter
-      BranchRow = Struct.new(:ref, :entry, :current, :index, :total) do
+      class BranchRow
+        attr_reader :ref, :entry, :index, :total
+
+        # :reek:ControlParameter
+        def initialize(ref, entry, current, index, total)
+          @ref = ref.dup.freeze
+          @entry = JSON.parse(JSON.generate(entry), freeze: true)
+          @active = ref == current && entry["status"] == "running"
+          @index = index
+          @total = total
+          freeze
+        end
+
         def line
           label = PortDescription.label(entry)
           return "#{prefix} #{TerminalColor.color("● #{ref}", 32)}  #{label}" if active?
@@ -14,7 +28,7 @@ module Brunch
 
         def prefix = index == total - 1 ? "  └─" : "  ├─"
 
-        def active? = ref == current && entry["status"] == "running"
+        def active? = @active
       end
 
       def initialize(id, record, current_id, output)
