@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.1 - 2026-12-05
+
+- Prevent malformed saved state from deleting worktrees or files outside
+  Brunch's control directory, including paths involving symlinks.
+- Keep orphaned local process groups visible after their leader exits and
+  avoid treating zombie processes as running.
+- Gate local process startup until its identity is durably checkpointed; stop
+  a waiting child safely if Brunch exits before that checkpoint.
+- Replace production `Struct` values with immutable classes, return immutable
+  configuration and state snapshots, and keep persistence formats unchanged.
+- Run Ruby 3.1 and 3.4 quality checks on macOS and Ubuntu, with Docker Compose
+  and Podman Compose integration checks on Ubuntu.
+
 ## 1.3.0 - 2026-12-04
 
 - Handle `brunch --version` outside Git repositories and return a failure code
