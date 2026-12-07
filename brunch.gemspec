@@ -19,6 +19,7 @@ Gem::Specification.new do |spec|
   spec.files = Dir.glob("{lib,exe}/**/*") + %w[README.md brunch.webp LICENSE.txt CHANGELOG.md]
   spec.bindir = "exe"
   spec.executables = ["brunch"]
+  spec.add_dependency "git-hooks-ext-rb", "~> 0.6.0"
   spec.add_development_dependency "minitest", "~> 5.0"
   spec.add_development_dependency "rake", "~> 13.0"
   spec.add_development_dependency "reek", "~> 6.5"

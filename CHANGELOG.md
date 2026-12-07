@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0 - 2026-12-07
+
+- Install `git-hooks-ext-rb` as a dependency so Brunch works without a separate hook installation.
+- Reuse an existing compatible `git-hooks-ext` and preserve existing bridges.
+- Refuse to overwrite unrelated reference-transaction hooks or conflicting bridge configuration.
+- Run bundled hooks without relying on a global executable or Bundler environment.
+
 ## 1.3.1 - 2026-12-05
 
 - Prevent malformed saved state from deleting worktrees or files outside

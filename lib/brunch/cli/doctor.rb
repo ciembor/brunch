@@ -26,7 +26,7 @@ module Brunch
         config = @configuration.load(@repo_root)
         {
           "Git worktree" => !@git_repository.worktree_identity(@repo_root).empty?,
-          "git-hooks-ext" => system("ghe", "--version", out: File::NULL, err: File::NULL),
+          "git-hooks-ext" => !Gem::Specification.find_all_by_name("git-hooks-ext-rb").empty?,
           "Brunch hooks" => brunch_hooks?,
           "Configuration" => !config.nil?,
           "Manager" => @manager_factory.build(config).available?

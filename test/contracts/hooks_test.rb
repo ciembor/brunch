@@ -67,18 +67,69 @@ class HooksContractTest < Minitest::Test
     end
   end
 
-  def test_install_requires_git_hooks_ext_and_propagates_bridge_failure
-    Brunch::Hooks.stub(:system, ->(*_args, **_kwargs) { false }) do
-      assert_raises(SystemExit) { Brunch::Hooks.install }
+  def test_install_propagates_bridge_failure
+    Brunch::Hooks.stub(:bridge_installed?, false) do
+      Brunch::Hooks.stub(:external_git_hooks_ext, nil) do
+        Brunch::Hooks.stub(:system, false) do
+          assert_raises(SystemExit) { Brunch::Hooks.install }
+        end
+      end
     end
+  end
+
+  def test_install_configures_absolute_command_for_modern_git
     calls = []
-    Brunch::Hooks.stub(:system, lambda { |*args, **_kwargs|
-      calls << args
-      args != %w[ghe install]
-    }) do
-      assert_raises(SystemExit) { Brunch::Hooks.install }
+    executable = Gem.bin_path("git-hooks-ext-rb", "git-hooks-ext")
+    Brunch::Hooks.stub(:bridge_installed?, false) do
+      Brunch::Hooks.stub(:external_git_hooks_ext, nil) do
+        Brunch::Hooks.stub(:system, lambda { |*args, **_kwargs|
+          calls << args
+          true
+        }) do
+          status = Struct.new(:success?, :exitstatus).new(true, 0)
+          Open3.stub(:capture2, ["reference-transaction\n", status]) do
+            Brunch::Hooks.stub(:git_output, ".git/hooks") do
+              Brunch::Hooks.stub(:install_events, nil) { capture_io { Brunch::Hooks.install } }
+            end
+          end
+        end
+      end
     end
-    assert_includes calls, %w[ghe install]
+    assert_includes calls, [Gem.ruby, executable, "install"]
+    assert_includes calls, ["git", "config", "--local", "hook.git-hooks-ext.command",
+                            "exec #{Shellwords.escape(executable)} reference-transaction"]
+  end
+
+  def test_missing_bridge_configuration_is_valid_for_legacy_git
+    status = Struct.new(:exitstatus).new(1)
+    Open3.stub(:capture2, ["", status]) do
+      assert_nil Brunch::Hooks.send(:configured_bridge_event)
+    end
+  end
+
+  def test_invalid_bridge_configuration_is_reported
+    status = Struct.new(:exitstatus).new(128)
+    Open3.stub(:capture2, ["", status]) do
+      _out, error = capture_io { assert_raises(SystemExit) { Brunch::Hooks.send(:configured_bridge_event) } }
+      assert_includes error, "Could not inspect"
+    end
+  end
+
+  def test_config_bridge_failure_is_reported
+    Brunch::Hooks.stub(:configured_bridge_event, "reference-transaction") do
+      Brunch::Hooks.stub(:system, false) do
+        _out, error = capture_io { assert_raises(SystemExit) { Brunch::Hooks.send(:configure_bridge, "/tmp/ghe") } }
+        assert_includes error, "Could not configure"
+      end
+    end
+  end
+
+  def test_unrelated_bridge_event_does_not_change_config
+    Brunch::Hooks.stub(:configured_bridge_event, "other") do
+      Brunch::Hooks.stub(:system, ->(*) { flunk "should not update config" }) do
+        assert_nil Brunch::Hooks.send(:configure_bridge, "/tmp/ghe")
+      end
+    end
   end
 
   def test_git_command_failure_is_reported

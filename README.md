@@ -13,11 +13,10 @@ Docker Compose is the default manager. Podman Compose, local processes, and cust
 - Ruby 3.1+
 - Git 2.28+ (2.39.3+ for `ghe worktree` lifecycle events)
 - Docker Compose, Podman Compose, or another supported manager
-- [git-hooks-ext](https://github.com/ciembor/git-hooks-ext) 0.6.0+ for reliable branch deletion events
 
 ## Installation
 
-Install [git-hooks-ext](https://github.com/ciembor/git-hooks-ext) so that `ghe` is available on your `PATH`, then install Brunch:
+Install Brunch and its dependencies:
 
 ```bash
 gem install brunch
@@ -29,8 +28,11 @@ Inside each repository you want Brunch to manage:
 brunch install
 ```
 
-Brunch installs the `git-hooks-ext` bridge and its own event hooks without overwriting hooks owned by another tool.
-After upgrading Brunch or `git-hooks-ext`, run `brunch install` again in each managed repository to refresh its hooks and bridge.
+For a project managed with Bundler, add `gem "brunch"` to the Gemfile, run
+`bundle install`, then run `bundle exec brunch install` inside the repository.
+Use `bundle exec ghe` for worktree commands in that project. Git commands and
+IDEs work without `bundle exec`. Re-run `brunch install` after updating Brunch
+or moving a project whose gems are installed locally.
 
 ## Configuration
 
@@ -215,11 +217,11 @@ If you want source edits to appear in an already running container without rebui
 
 Additional worktrees run independently on different host ports.
 
-Create them with `git-hooks-ext`:
+Create them with:
 
 ```bash
-ghe worktree add -b feature-a ../feature-a
-ghe worktree add -b feature-b ../feature-b
+bundle exec ghe worktree add -b feature-a ../feature-a
+bundle exec ghe worktree add -b feature-b ../feature-b
 ```
 
 Then:
@@ -247,8 +249,8 @@ brunch watch
 Switching branches inside one worktree does not affect environments running in other worktrees.
 
 For reliable automatic handling of forced branch renames such as
-`git branch -M source target`, use a Git version supported by `ghe doctor` and
-run `brunch install` after upgrading git-hooks-ext.
+`git branch -M source target`, use a Git version supported by `bundle exec ghe doctor` and
+run `brunch install` after updating Brunch.
 
 If you create a worktree with plain Git:
 
@@ -397,7 +399,7 @@ port between that check and manager startup; Brunch's
 file locks cannot prevent that external race. In that case, stop the conflicting
 process and retry activation.
 
-With `git-hooks-ext` 0.6.0+, deleting a local branch queues its Brunch
+Deleting a local branch queues its Brunch
 environments for removal. A detached worker waits for the Git process that
 triggered the hook to exit, then checks the final refs and reflogs. A rename
 keeps its environment under the new name; a deletion removes the managed

@@ -2,6 +2,7 @@
 
 require "fileutils"
 require "open3"
+require "shellwords"
 
 module Brunch
   module Git
@@ -13,13 +14,120 @@ module Brunch
       module_function
 
       def install
-        abort "git-hooks-ext must be installed before running this command." unless system("ghe", "--version",
-                                                                                           out: File::NULL, err: File::NULL)
-        abort "Could not install the git-hooks-ext bridge." unless system("ghe", "install")
+        install_bridge
 
         install_events(git_output("rev-parse", "--git-path", "hooks"))
         puts "Brunch hooks are installed."
       end
+
+      # :reek:TooManyStatements
+      def install_bridge
+        return if bridge_installed?
+
+        executable = external_git_hooks_ext
+        command = executable ? [executable] : [Gem.ruby, Gem.bin_path("git-hooks-ext-rb", "git-hooks-ext")]
+        abort "Could not install the git-hooks-ext bridge." unless system(*command, "install")
+
+        configure_bridge(executable || command.last)
+      end
+      private_class_method :install_bridge
+
+      def external_git_hooks_ext
+        ENV.fetch("PATH", "").split(File::PATH_SEPARATOR).each do |directory|
+          executable = File.expand_path("git-hooks-ext", directory.empty? ? "." : directory)
+          return executable if external_executable?(executable)
+        end
+        nil
+      end
+      private_class_method :external_git_hooks_ext
+
+      # :reek:TooManyStatements
+      def external_executable?(path)
+        return false unless File.file?(path) && File.executable?(path)
+        return false if File.realpath(path) == File.realpath(Gem.bin_path("git-hooks-ext-rb", "git-hooks-ext"))
+        return false if ruby_gem_launcher?(path)
+
+        version, status = Open3.capture2(path, "--version", err: File::NULL)
+        match = version.match(/\Agit-hooks-ext (\d+\.\d+\.\d+)/)
+        status.success? && match && Gem::Version.new(match[1]) >= Gem::Version.new("0.6.0")
+      rescue SystemCallError
+        false
+      end
+      private_class_method :external_executable?
+
+      def ruby_gem_launcher?(path)
+        contents = File.binread(path, 4096)
+        (contents.include?("git-hooks-ext-rb") && contents.include?("Gem.")) ||
+          (contents.include?("RBENV_ROOT") && contents.include?("rbenv"))
+      end
+      private_class_method :ruby_gem_launcher?
+
+      # :reek:TooManyStatements
+      def bridge_installed?
+        hooks_path = git_output("rev-parse", "--git-path", "hooks")
+        path = File.join(hooks_path, "reference-transaction")
+        return legacy_bridge?(path) if File.exist?(path) || File.symlink?(path)
+
+        event = bridge_config("event")
+        command = bridge_config("command")
+        return false unless event || command
+        return true if event == "reference-transaction" && recognized_bridge_command?(command)
+
+        abort "Refusing to replace existing git-hooks-ext bridge configuration."
+      end
+      private_class_method :bridge_installed?
+
+      def legacy_bridge?(path)
+        marker = if File.file?(path)
+                   File.open(path) do |file|
+                     file.each_line.take(2).last
+                   end
+                 end
+        abort "Refusing to replace existing hook: #{path}" unless marker == "# git-hooks-ext legacy bridge\n"
+
+        true
+      end
+      private_class_method :legacy_bridge?
+
+      def bridge_config(field)
+        output, status = Open3.capture2("git", "config", "--get", "hook.git-hooks-ext.#{field}")
+        code = status.exitstatus
+        abort "Could not inspect the git-hooks-ext bridge." unless [0, 1].include?(code)
+
+        code.zero? ? output.chomp : nil
+      end
+      private_class_method :bridge_config
+
+      # :reek:DuplicateMethodCall
+      def recognized_bridge_command?(command)
+        return false unless command
+
+        args = Shellwords.split(command)
+        args.shift if args[0] == "exec"
+        args.length == 2 && %w[git-hooks-ext ghe].include?(File.basename(args[0])) && args[1] == "reference-transaction"
+      rescue ArgumentError
+        false
+      end
+      private_class_method :recognized_bridge_command?
+
+      def configure_bridge(executable)
+        return unless configured_bridge_event == "reference-transaction"
+
+        command = "exec #{Shellwords.escape(executable)} reference-transaction"
+        return if system("git", "config", "--local", "hook.git-hooks-ext.command", command)
+
+        abort "Could not configure the git-hooks-ext bridge."
+      end
+      private_class_method :configure_bridge
+
+      def configured_bridge_event
+        event, status = Open3.capture2("git", "config", "--local", "--get", "hook.git-hooks-ext.event")
+        code = status.exitstatus
+        abort "Could not inspect the git-hooks-ext bridge." unless [0, 1].include?(code)
+
+        code.zero? ? event.chomp : nil
+      end
+      private_class_method :configured_bridge_event
 
       def install_events(hooks_dir)
         EVENTS.each { |event| install_hook(File.join(hooks_dir, event), event) }
