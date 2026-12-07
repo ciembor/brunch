@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.1 - 2026-12-07
+
+- Make `ghe` available through `~/.local/bin` during installation when needed, without replacing an existing command.
+- Use an existing `git-hooks-ext` executable for the launcher when available.
+
 ## 1.4.0 - 2026-12-07
 
 - Install `git-hooks-ext-rb` as a dependency so Brunch works without a separate hook installation.

@@ -28,7 +28,7 @@ class BundledBridgeTest < Minitest::Test
       File.symlink(Gem.bin_path("bundler", "bundle"), File.join(bin_dir, "bundle"))
       Bundler.with_unbundled_env do
         env = { "BUNDLE_PATH" => File.join(repo, "vendor/bundle"), "GIT_CONFIG_NOSYSTEM" => "1",
-                "GIT_CONFIG_GLOBAL" => File::NULL, "PATH" => "#{bin_dir}:/usr/bin:/bin" }
+                "GIT_CONFIG_GLOBAL" => File::NULL, "PATH" => "#{bin_dir}:/usr/bin:/bin", "HOME" => repo }
         run!(env, repo, "bundle", "install", "--local")
         run!(env, repo, "git", "init", "-q")
         run!(env, repo, "git", "config", "user.name", "Brunch test")
@@ -43,6 +43,9 @@ class BundledBridgeTest < Minitest::Test
         FileUtils.chmod(0o755, hook)
         isolated = env.merge("PATH" => "#{bin_dir}:/usr/bin:/bin", "BUNDLE_PATH" => nil,
                              "BUNDLE_GEMFILE" => nil, "RUBYOPT" => nil)
+        other_repo = File.join(repo, "other-repo")
+        run!(isolated, repo, "git", "init", "-q", other_repo)
+        run!(isolated, other_repo, File.join(repo, ".local/bin/ghe"), "worktree", "list")
         run!(isolated, repo, "git", "branch", "bundled")
         assert_equal "bundled\n", File.read(File.join(repo, "event-log"))
       end

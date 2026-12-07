@@ -30,9 +30,12 @@ brunch install
 
 For a project managed with Bundler, add `gem "brunch"` to the Gemfile, run
 `bundle install`, then run `bundle exec brunch install` inside the repository.
-Use `bundle exec ghe` for worktree commands in that project. Git commands and
+`brunch install` makes `ghe` available in `~/.local/bin` when no `ghe` is
+already in `PATH`. Add that directory to `PATH` if necessary. Git commands and
 IDEs work without `bundle exec`. Re-run `brunch install` after updating Brunch
-or moving a project whose gems are installed locally.
+or moving a project whose gems are installed locally. The `ghe` launcher points
+to the selected installation. If that installation is removed, remove the old
+launcher before running `brunch install` again.
 
 ## Configuration
 
@@ -220,8 +223,8 @@ Additional worktrees run independently on different host ports.
 Create them with:
 
 ```bash
-bundle exec ghe worktree add -b feature-a ../feature-a
-bundle exec ghe worktree add -b feature-b ../feature-b
+ghe worktree add -b feature-a ../feature-a
+ghe worktree add -b feature-b ../feature-b
 ```
 
 Then:
@@ -249,7 +252,7 @@ brunch watch
 Switching branches inside one worktree does not affect environments running in other worktrees.
 
 For reliable automatic handling of forced branch renames such as
-`git branch -M source target`, use a Git version supported by `bundle exec ghe doctor` and
+`git branch -M source target`, use a Git version supported by `ghe doctor` and
 run `brunch install` after updating Brunch.
 
 If you create a worktree with plain Git:

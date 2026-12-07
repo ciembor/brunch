@@ -17,6 +17,7 @@ module Brunch
         install_bridge
 
         install_events(git_output("rev-parse", "--git-path", "hooks"))
+        CommandInstaller.new.install
         puts "Brunch hooks are installed."
       end
 
